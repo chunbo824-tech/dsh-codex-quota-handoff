@@ -54,12 +54,12 @@ quota 监听层和文件桥本身不改写 Codex 线程；它们只在现有 DSH
 
 ## 下载包里的 Advisor：来自哪个仓库？
 
-**v1.4.0 的 quota 下载包直接包含 `chunbo824-tech/dsh-codex-advisor` fork v0.14.0 的运行时**，不是另装一个依赖，也不是原作者的公开版本。源头提交为 [`7279f57`](https://github.com/chunbo824-tech/dsh-codex-advisor/commit/7279f5748526b8e0a37a59010affc628c09e51e6)。包内 `vendor/dsh-codex-advisor/` 保存该 fork 的 Host 实现；根目录 `client.js` 是同一版本的界面代码，只把 DSH Client 模块 id 改为 `dsh-codex-quota-handoff`（DSH 要求注册 id 等于所属包名）。来源与同步方式见 [vendor 说明](vendor/dsh-codex-advisor/PROVENANCE.md)。
+**v1.4.0 的 quota 下载包直接包含 `chunbo824-tech/dsh-codex-advisor` fork v0.14.0 的运行时**，不是另装一个依赖，也不是原作者的公开版本。源头提交为 [`f624162`](https://github.com/chunbo824-tech/dsh-codex-advisor/commit/f62416200c9d487ba996fcc8a4df4e92802b91c6)。包内 `vendor/dsh-codex-advisor/` 保存该 fork 的 Host 实现；根目录 `client.js` 是同一版本的界面代码，只把 DSH Client 模块 id 改为 `dsh-codex-quota-handoff`（DSH 要求注册 id 等于所属包名）。来源与同步方式见 [vendor 说明](vendor/dsh-codex-advisor/PROVENANCE.md)。
 
 | 仓库 / 版本 | 与下载包的关系 |
 |---|---|
 | **原作者上游** [Awenforever/dsh-codex-advisor](https://github.com/Awenforever/dsh-codex-advisor)，公开 tag `v0.11.17`（`b67fa1a`）与 main `4a46f0a` | **不在包内**。它没有 per-call `cwd`、`allowedCwdRoots`，也没有自动续跑开关；这里提到它只为说明作者归属和 fork 的来源。 |
-| **我们维护并打包的 fork** [chunbo824-tech/dsh-codex-advisor](https://github.com/chunbo824-tech/dsh-codex-advisor)，v0.14.0 / `7279f57` | **就是 v1.4.0 包内的 Advisor**：保留上游全部功能，增加 per-call `cwd`、`allowedCwdRoots`、`new_thread` 换目录约束、模型回退，以及卡片下端的自动模式开关。设计见 [fork 补丁说明](https://github.com/chunbo824-tech/dsh-codex-advisor/blob/main/docs/LOCAL-PATCHES.md)。 |
+| **我们维护并打包的 fork** [chunbo824-tech/dsh-codex-advisor](https://github.com/chunbo824-tech/dsh-codex-advisor)，v0.14.0 / `f624162` | **就是 v1.4.0 包内的 Advisor**：保留上游全部功能，增加 per-call `cwd`、`allowedCwdRoots`、`new_thread` 换目录约束、模型回退，以及卡片下端的自动模式开关。设计见 [fork 补丁说明](https://github.com/chunbo824-tech/dsh-codex-advisor/blob/main/docs/LOCAL-PATCHES.md)。 |
 | **本插件仓库** [chunbo824-tech/dsh-codex-quota-handoff](https://github.com/chunbo824-tech/dsh-codex-quota-handoff) | 拥有并分发这个**合一包**：quota 提醒器 + 上述 fork 的副本。不是前两个 Advisor 仓库的官方发布。 |
 
 因此，本仓库 v1.4.0 的工作区安全说明只针对**包内的 fork v0.14.0**；不要把它套到另装的上游 v0.11.17 上。若你以前单独装过 `dsh-codex-advisor`（或 quota v1.1.0），请先禁用旧的 `dsh-codex-advisor`，再启用这个合一包，避免重复注册 `codex_*` 工具与卡片。
@@ -246,7 +246,7 @@ npm pack --pack-destination dist
 
 - **[DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness)**（MIT）：Host 插件、`tools/post-execute` 事件、`workingDirectory` 与工具注册契约。没有 DSH 提供的这些扩展点，就不会有这种“同一工具结果里追加提醒”的零额外调用做法。
 - **[Awenforever/dsh-codex-advisor](https://github.com/Awenforever/dsh-codex-advisor)**（原作者，MIT）：它提供了持久 Codex 会话、`codex_ask` / `codex_poll`、`CODEX_QUOTA_EXCEEDED` 结构化失败与配额字段，让 DSH 会话可以复用本机 Codex 登录而无需额外 API key。这个 quota 项目不是它的官方扩展，包内 Advisor 副本的原始版权归原作者 Awenforever。
-- **[chunbo824-tech/dsh-codex-advisor](https://github.com/chunbo824-tech/dsh-codex-advisor)**（基于上述 MIT 项目的 fork，v0.14.0 / main `7279f57`）：本包 `vendor/` 和根 `client.js` 直接复制自这个 fork。它新增 per-call `cwd`、`allowedCwdRoots` 等补丁，以及卡片下端的自动续跑模式；本插件的“显式 cwd / 目录白名单 / `CODEX_CWD_NOT_ALLOWED`”说明仅适用于这个 fork。再次感谢原作者与维护者，Upstream attribution 完整保留。
+- **[chunbo824-tech/dsh-codex-advisor](https://github.com/chunbo824-tech/dsh-codex-advisor)**（基于上述 MIT 项目的 fork，v0.14.0 / main `f624162`）：本包 `vendor/` 和根 `client.js` 直接复制自这个 fork。它新增 per-call `cwd`、`allowedCwdRoots` 等补丁，以及卡片下端的自动续跑模式；本插件的“显式 cwd / 目录白名单 / `CODEX_CWD_NOT_ALLOWED`”说明仅适用于这个 fork。再次感谢原作者与维护者，Upstream attribution 完整保留。
 - 用户分享的讨论提供了“不要重放旧长上下文、用新窗口 + 小而确定的恢复文件、避免自动重试/乒乓、区分未完成与失败”的设计动机；其中 AI 生成的外部项目与数字未经独立核实，本插件没有依赖它们。
 
 许可证：[MIT](LICENSE)。欢迎 issue / PR，尤其欢迎来自不同 DSH 版本、不同操作系统的失败场景与测试夹具。

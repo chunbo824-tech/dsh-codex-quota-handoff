@@ -41,7 +41,7 @@ test('manifest is an MIT all-in-one DSH bundle with the bundled Advisor client a
   assert.match(read('cordis.patch.yml'), /name: dsh-codex-quota-handoff/);
   assert.match(read('client.js'), /^window\.__ModuleLoader__\.load\(\{\n  id: 'dsh-codex-quota-handoff',/);
   assert.equal(JSON.parse(read('vendor/dsh-codex-advisor/package.json')).version, '0.14.0');
-  assert.match(read('vendor/dsh-codex-advisor/PROVENANCE.md'), /7279f57/);
+  assert.match(read('vendor/dsh-codex-advisor/PROVENANCE.md'), /f624162/);
 });
 
 test('both locales describe the delivered capability, not template copy', () => {
