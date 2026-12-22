@@ -181,8 +181,10 @@ test('safe reminder gives exact files, isolates workspace, and never sends', () 
   assert.ok(text.includes(ws.progressPath));
   assert.ok(text.includes(ws.continuePath));
   assert.ok(text.includes('2026-12-22T21:23:56.000Z'));
-  assert.match(text, /nothing was sent automatically/);
-  assert.match(text, /never call codex_ask\/codex_poll to deliver/);
+  assert.match(text, /Do not call codex_ask\/codex_poll to deliver/);
+  assert.match(text, /do not claim it was already sent/);
+  assert.match(text, /automatic mode is enabled/);
+  assert.match(text, /separately authorized timer/);
   assert.match(text, /Do not invent progress/);
   assert.match(text, /CODEX_CWD_NOT_ALLOWED/);
   assert.match(text, /explicit cwd/);

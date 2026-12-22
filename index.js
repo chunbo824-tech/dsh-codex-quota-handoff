@@ -17,11 +17,12 @@ import {
   statusReport,
   trackPendingTurns,
 } from './lib/core.js';
+import { apply as applyAdvisor } from './vendor/dsh-codex-advisor/index.js';
 
 export const name = 'codex-quota-handoff';
 export const inject = ['tools'];
 
-export function apply(ctx, rawConfig = {}) {
+function applyQuota(ctx, rawConfig = {}) {
   const config = resolveConfig(rawConfig);
   if (!config.enabled) return undefined;
 
@@ -166,6 +167,25 @@ export function apply(ctx, rawConfig = {}) {
   };
   if (typeof ctx.on === 'function') ctx.on('dispose', dispose);
   return dispose;
+}
+
+/**
+ * All-in-one bundle entry: the quota listener runs when the bundle is enabled;
+ * the bundled Codex Advisor fork is enabled unless `advisor: false` is set.
+ * Set `advisor: { ... }` for its normal options (allowedCwdRoots, model, ...).
+ */
+export function apply(ctx, rawConfig = {}) {
+  const source = rawConfig && typeof rawConfig === 'object' ? { ...rawConfig } : rawConfig;
+  let advisor = {};
+  if (source && typeof source === 'object' && !Array.isArray(source)) {
+    advisor = source.advisor ?? {};
+    delete source.advisor;
+  }
+  const disposeQuota = applyQuota(ctx, source);
+  if (source && typeof source === 'object' && source.enabled === false) return disposeQuota;
+  if (advisor === false) return disposeQuota;
+  applyAdvisor(ctx, advisor);
+  return disposeQuota;
 }
 
 export { QUOTA_CODE };

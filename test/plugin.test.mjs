@@ -31,7 +31,9 @@ function setup({ root, ensure = async () => root, config = {} } = {}) {
       return () => {};
     },
   };
-  const dispose = apply(ctx, config);
+  // These tests isolate the quota listener; the bundled Advisor is exercised by
+  // its own fork suite and by the installed-profile verification.
+  const dispose = apply(ctx, { advisor: false, ...config });
   return { post, registered, calls, dispose, isDisposed: () => disposed, emitDispose: () => disposeCallbacks.forEach((fn) => fn()) };
 }
 

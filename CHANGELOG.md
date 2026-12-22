@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 — 2026-12-22
+
+- **Bundle Advisor inside the quota package.** The tarball now ships the `chunbo824-tech/dsh-codex-advisor` v0.12.0 runtime: `vendor/dsh-codex-advisor/` for the Host plus root `client.js` for the Advisor card/trail. `package.json` now declares `dsh.client`; the Client loader id equals the owning quota package name. An install no longer needs a separate Advisor bundle (disable the old standalone `dsh-codex-advisor` first to avoid duplicate tools/UI). `advisor` is an optional nested config object; `enabled: false` disables the whole combined bundle and `advisor: false` disables just the embedded Advisor.
+- **New opt-in automatic resume** from the Advisor fork: a switch at the bottom of the Codex Advisor card labelled 手动模式 / 自动模式 (Manual mode / Automatic mode), per-DSH-session permission in memory only. Turning it on shows the red warning: “自动发送期间请勿关闭 Codex 或 DSH，不要关闭或切换代理。” After a quota failure is observed in auto mode, the bundled Advisor sends one continuation to the same bound Codex thread at exactly **5 h 01 min** (18,060,000 ms); it includes the safe `.codex-handoff/CONTINUE.md` when present and otherwise sends a generic continuation prompt. One attempt only; errors are shown in the card. Manual mode remains the default.
+- Reminder wording now distinguishes manual forwarding from an authorized automatic timer and tells DSH never to claim a send it did not make.
+- Tests remain 25 in this repo (quota listener, isolated from the bundled Advisor); the bundled fork has 88 tests including 8 auto-resume tests and 3 UI tests. Live installed profile was checked through the actual DSH Advisor card: switch off `Manual mode` → switch on `Automatic mode` with blue knob and red warning → restored to manual default. Codex remained unused; the 5-hour send was not real-world tested.
+
 ## 1.1.0 — 2026-12-22
 
 - Correlate a late `codex_poll` result with `status: "idle"` and `last_failure: CODEX_QUOTA_EXCEEDED` to the running turn observed earlier for the same DSH session. Pending turns are one-shot and never trigger on an old, re-polled failure. A `codex_ask` result is never accepted as this idle shape.

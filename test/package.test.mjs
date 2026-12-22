@@ -18,12 +18,14 @@ function filesUnder(dir) {
   return out;
 }
 
-test('manifest is an MIT, host-only DSH bundle with all declared files present', () => {
+test('manifest is an MIT all-in-one DSH bundle with the bundled Advisor client and all declared files present', () => {
   assert.equal(pkg.name, 'dsh-codex-quota-handoff');
-  assert.equal(pkg.version, '1.1.0');
+  assert.equal(pkg.version, '1.2.0');
   assert.equal(pkg.license, 'MIT');
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
+  assert.equal(pkg.dsh.client.platform, 'web');
+  assert.equal(pkg.dsh.client.immediately, true);
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.4');
   assert.ok(existsSync(path.join(root, 'LICENSE')));
   assert.match(read('LICENSE'), /^MIT License\n/);
@@ -37,6 +39,9 @@ test('manifest is an MIT, host-only DSH bundle with all declared files present',
   }
   assert.match(read('cordis.patch.yml'), /id: codex-quota-handoff/);
   assert.match(read('cordis.patch.yml'), /name: dsh-codex-quota-handoff/);
+  assert.match(read('client.js'), /^window\.__ModuleLoader__\.load\(\{\n  id: 'dsh-codex-quota-handoff',/);
+  assert.equal(JSON.parse(read('vendor/dsh-codex-advisor/package.json')).version, '0.12.0');
+  assert.match(read('vendor/dsh-codex-advisor/PROVENANCE.md'), /09f907a/);
 });
 
 test('both locales describe the delivered capability, not template copy', () => {
@@ -44,7 +49,8 @@ test('both locales describe the delivered capability, not template copy', () => 
     const meta = JSON.parse(read(`locale/${locale}.json`)).meta;
     assert.ok(meta.title && meta.description);
     assert.match(meta.description, locale === 'zh' ? /Codex|DSH/ : /Codex|DSH/);
-    assert.match(meta.description, locale === 'zh' ? /不会自动发送/ : /never sends/i);
+    assert.match(meta.description, locale === 'zh' ? /手动模式/ : /manual mode/i);
+    assert.match(meta.description, locale === 'zh' ? /自动模式/ : /automatic/i);
   }
 });
 
@@ -71,7 +77,10 @@ test('README covers pain point, solution, plain usage, workspace safety, and ack
   for (const heading of ['痛点', '解决什么', '怎么用', '工作区', '致谢']) {
     assert.match(readme, new RegExp(heading));
   }
-  assert.match(readme, /不会自动发送|不自动发送/);
+  assert.match(readme, /手动模式/);
+  assert.match(readme, /自动模式/);
+  assert.match(readme, /5 小时 01 分钟/);
+  assert.match(readme, /请勿关闭 Codex 或 DSH/);
   assert.match(readme, /dsh-codex-advisor/);
   assert.match(readme, /DeepSeek Harness/);
   assert.match(readme, /MIT/);

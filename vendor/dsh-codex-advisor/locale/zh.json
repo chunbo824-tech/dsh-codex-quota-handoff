@@ -1,0 +1,1 @@
+{ "meta": { "title": "Codex 顾问", "description": "在任意 DSH 会话里调用一个持久的 Codex 线程。配合 dsh-panel-dock 可停靠到对话右侧。" } }

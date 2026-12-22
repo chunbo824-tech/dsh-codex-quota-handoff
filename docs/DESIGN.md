@@ -1,22 +1,23 @@
-# 设计说明：把额度中断变成一次安全的人工交接
+# 设计说明：Codex 额度断点交接 + 内置 Advisor 的可选自动续跑
 
 ## 1. 目标与边界
 
-用户的最终目标不是“自动续跑 Codex”，而是在 Codex 的 5 小时额度或账户用量窗口耗尽时：
+默认目标是手动交接；**v1.2.0** 另外提供了必须由用户在卡片开关显式授权、按 DSH 会话生效的自动续跑。手动模式仍是默认：
 
 1. DSH 侧能及时看见这次额度失败；
 2. DSH 被明确提醒保存工程进度；
 3. DSH 为**新开的** Codex 窗口准备一份自包含的继续任务说明；
-4. 这份说明**不自动发送**，由用户检查并转交。
+4. 手动模式下，这份说明不发送，由用户检查并转交。
+5. 可选自动模式下，额度失败被观测后的 **5 小时 01 分钟**，由包内 Advisor 向同一个 DSH 会话绑定的同一 Codex 线程发送一次续跑指令。
 
 这是一个与具体业务项目无关的通用工具：不包含任何项目的任务、路径、账户、规则或领域知识。
 
 非目标：
 
 - 不申请、购买或绕过 Codex 配额；不切换账户、模型或供应商来规避限制。
-- 不自动恢复旧线程或自动发送 `codex_ask`。
-- 不替代 `dsh-codex-advisor`，不 fork 或修改它。
-- 不在后台常驻另一个模型或轮询 Codex；不消耗模型额度。
+- quota 监听层不自动恢复旧线程或自动发送 `codex_ask`。内置 Advisor 的自动模式只有用户显式授权后才在到点发送一次，不循环。
+- v1.2.0 不把 `dsh-codex-advisor` 当作外部依赖：它直接内置 `chunbo824-tech/dsh-codex-advisor` v0.12.0 的运行时（vendor + 根 client）。原作者归属和 MIT 许可保留。
+- quota 监听层不在后台常驻另一个模型或轮询 Codex、不消耗模型额度。包内 Advisor 只在你正常使用 `codex_*` 或明确开启自动续跑时调用 Codex。
 - 不替 DSH 编造工程进度。只提醒 DSH 根据它实际掌握的证据写“已完成、未验证、下一步”。
 
 ## 2. 为什么是 DSH Host 插件，而不是独立守护进程
@@ -28,7 +29,7 @@
 - 向该工具结果追加一段文字提醒，让 DSH 在下一步直接看到；
 - 不启动第二个进程、不新建模型调用、不持久化完整聊天或日志。
 
-因此本仓库交付的是一个纯 Host DSH 插件；其 `index.js` 就是 DSH Host 进程内的监听脚本。
+因此 quota 监听层是 `index.js` 内的 DSH Host 监听脚本。v1.2.0 的发布包在同一个插件入口另外调用 vendored Advisor 的 `apply`，并新增根 `client.js` 提供 Advisor 卡片界面；它们共享同一个 DSH Host 进程和同一套工具/网页路由。
 
 ## 3. 数据流与状态
 
@@ -51,14 +52,28 @@ DSH session
    │          ├─ writes <workspace>/.codex-handoff/PROGRESS.md
    │          └─ writes <workspace>/.codex-handoff/CONTINUE.md
    │
-   └─ user reviews files and opens a NEW Codex window
-              └─ user passes CONTINUE.md manually (nothing auto-sent)
+   ├─ default: user reviews files and opens a NEW Codex window
+   │          └─ user passes CONTINUE.md manually (nothing auto-sent)
+   └─ optional auto mode (explicit per-session switch):
+              quota failure observed at t → t + 5 h 01 min
+              → bundled Advisor asks the SAME bound thread once
+              → includes CONTINUE.md when it is a safe regular file
 ```
 
 状态只存在两个地方：
 
 - DSH 的会话日志自然包含追加了提醒的工具结果；它可被会话恢复、审计和展示。
 - 插件进程内**按 DSH 会话隔离**地只留很小的 `lastIncident` 元数据供只读诊断 `quota_handoff_status` 使用（工具名、错误码、重置时间、线程/轮次 ID、工作区安全检查码）。它只在提醒真正追加进工具结果后才更新；只证明本会话识别到并追加了提醒，不证明 DSH 已写文件。另有一个仅供延迟轮询关联的内存 `pending` 回合记录（不是诊断结论）。插件**不写自己的状态文件**，重启即清空这两份内存状态；不重新注入旧提醒。
+
+### 3.1 可选自动续跑（v1.2.0 内置 Advisor）
+
+- 卡片下端有 `role="switch"` 开关，右侧文字为 **手动模式 / 自动模式**；默认手动，无配置文件里的“默认自动”。点击开关是逐 DSH 会话的用户授权，状态只在该 Host 进程内存在，按会话隔离。**关闭/重载 DSH 或插件会取消计时并回到手动模式**，不跨重启恢复。
+- 自动模式开启时，其下方以主题错误红色显示“**自动发送期间请勿关闭 Codex 或 DSH，不要关闭或切换代理。**”
+- 自动模式下，Advisor 收到 `CODEX_QUOTA_EXCEEDED`（直接失败或延迟 `idle + last_failure`）后，从观测到失败的时刻起定时 **18,060,000 ms（5 小时 01 分钟）**；同一个失败/重复 poll 去重，同一会话只维护一个待发计时。开启时若已有未处理失败则用原观测时刻计算；已过期则立即尝试。切换手动取消计时；正常完成的轮次取代待发计时。
+- 到期后 `autoContinue` 在该 DSH 会话绑定的同一 Codex 线程与 cwd 上调用一次 `codex_ask`。若 cwd 下 `.codex-handoff/CONTINUE.md` 是 ≤48,000 字节的常规非符号链接文件且解析后仍在 cwd 内，把文本附入续跑指令；否则发送不依赖旧上下文的保守通用续跑说明（提示先读 `.codex-handoff/PROGRESS.md` 如存在）。工作区为 DSH home、超出 `allowedCwdRoots`、目录无效等直接拒绝。消息由内置 fork 读取并发送，DSH 的 quota 监听层不执行该动作。
+- 自动模式等待期间 Advisor 暂停其 app-server 的 idle recycle，并在 Host dispose 时清除计时。关闭 DSH 就失去授权和计时，所以红字警告是能力边界的一部分。
+- 一次失败只自动尝试一次。网络/代理错误、额度未恢复或工作区检查失败会使状态进入 `failed` 并向卡片显示错误；不会自动循环。用户可关闭再打开开关显式重试。成功后开关保持自动模式，下一次新的额度失败重新计时。
+- 设计取舍：自动发送完全在本地进程定时器内，不向系统申请开机自启或外部守护进程，不持久化“自动授权”，避免重启后在没有用户在场时补发旧任务。自动指令使用用户已授权的 Codex 登录与同一代理连接；本插件不会改写代理设置。
 
 ## 4. 额度失败的识别
 
@@ -92,8 +107,8 @@ DSH session
 1. 指明 `CODEX_QUOTA_EXCEEDED`，要求不重试、不轮询、不换模型规避额度；
 2. 给出工作区检查结果；
 3. 给出绝对路径 `PROGRESS.md`、`CONTINUE.md` 与内容上限；
-4. 说明用户必须人工转交，明确禁止用 `codex_ask`/`codex_poll` 发送；
-5. 下一窗口必须绑定真实工作区。若你安装的是带 per-call cwd 的 `chunbo824-tech` fork，显式传 cwd；若 `CODEX_CWD_NOT_ALLOWED` 找用户调整允许目录。若你用的是公开上游 v0.11.17，它没有 per-call cwd，应修 DSH 会话目录或 Advisor 的 config 回退，并新开线程。旧线程 cwd 错了就新开线程。
+4. 说明手动模式（默认）下用户必须人工转交；**不要**用 `codex_ask`/`codex_poll` 由 DSH 自己转交，也不要声称已经发送。若该会话已获用户授权进入自动模式，则告知等待内置 Advisor 的定时续跑；DSH 仍不自行发送。
+5. 下一窗口必须绑定真实工作区。本包内置 fork v0.12.0 支持 per-call cwd，显式传 cwd；若 `CODEX_CWD_NOT_ALLOWED` 找用户调整允许目录。只有另外安装原作者上游 v0.11.17 时才使用其无 cwd 的做法：修 DSH 会话目录或 config 回退，并新开线程。旧线程 cwd 错了就新开线程。
 
 提醒是给模型的指令，不是安全强制。插件不保证任意模型一定遵循提醒；用户应在转交前检查两个文件。这比“静默声称已保存”更诚实。
 
@@ -101,11 +116,11 @@ DSH session
 
 ### 6.0 先分清仓库与版本口径
 
-截至核对时：
+本版（v1.2.0，2026-12-22）的包内口径：
 
 - 原作者 **Awenforever/dsh-codex-advisor**，公开 tag `v0.11.17`（`b67fa1a`）和 main `4a46f0a`：**没有** per-call `cwd` 参数，也没有 `allowedCwdRoots`。它通过 DSH `workingDirectory.ensure(agent)` 取 cwd，取不到才回退到 config 的 `cwd` 或 `process.cwd()`。
-- 本项目实际安装/联调的 **chunbo824-tech/dsh-codex-advisor** fork，main `a8683ea`（实质补丁提交 `51e5637b1ca3af5388eb99a2a71988990bcedcdd`，父提交 upstream main `4a46f0a`；`a8683ea` 只补文档/元数据）：保留 `version: "0.11.17"` 字段（所以只看版本号会误认），新增 per-call `cwd`、`allowedCwdRoots`、跨目录需要 `new_thread` 等补丁（[LOCAL-PATCHES](https://github.com/chunbo824-tech/dsh-codex-advisor/blob/main/docs/LOCAL-PATCHES.md)）。
-- 本插件自身仓库/Release 是 `chunbo824-tech/dsh-codex-quota-handoff`。它的下载包不包含任何 Advisor。本文“显式 cwd / allowedCwdRoots”的指导仅适用于上述 fork；原作者上游使用第 6.3 节的 B 方案。两仓库的重新分发都保留原作者 MIT 署名。
+- **包内直接包含** `chunbo824-tech/dsh-codex-advisor` fork **v0.12.0**（源提交 `09f907a118f177172b1428c039d23be13d8f11d8`）：在前述 fork 补丁上又加了卡片开关、按会话授权的自动续跑等。它不再自报 `0.11.17`；`vendor/dsh-codex-advisor/` 是 Host 副本，根 `client.js` 是只改了模块 id 的副本（见 vendor PROVENANCE）。
+- 本插件自身仓库/Release 是 `chunbo824-tech/dsh-codex-quota-handoff`。v1.2.0 起下载包**包含**上述 Advisor fork，不再需要另装；本文“显式 cwd / allowedCwdRoots”与自动模式指导适用于该包内 fork。原作者上游公开 v0.11.17 仍不在包内，也没有这些接口。两仓库的重新分发都保留原作者 MIT 署名。
 
 ### 6.1 已见的真实故障链
 
@@ -136,14 +151,14 @@ DSH session
 调用 Codex 前：
 
 1. DSH 会话目录 = 真实项目根目录；读一次 `codex_status` 的线程 `cwd`，与真实路径比较。
-2. **若用我们 fork 的 `chunbo824-tech/dsh-codex-advisor` main（代码提交 `51e5637`）**：`allowedCwdRoots` 只加入该目录；`codex_ask` 新线程显式传 `cwd`；若旧线程 cwd 错，用 `new_thread: true` 新开；拒绝时不要扩成全盘。
+2. **使用本包内置的 fork v0.12.0**：`advisor.allowedCwdRoots` 只加入该目录；`codex_ask` 新线程显式传 `cwd`；若旧线程 cwd 错，用 `new_thread: true` 新开；拒绝时不要扩成全盘。自动续跑到期时也使用同一绑定 cwd，并拒绝 DSH home 或白名单外的工作区。
 3. **若用原作者上游 `Awenforever/dsh-codex-advisor` 公开 v0.11.17**：不要传它没有的 cwd 参数或配置；通过 DSH 会话工作目录（或该源码支持的 config cwd 回退）把真实项目设为 cwd，然后新开线程并核对 `codex_status`。旧线程不会自动迁目录。
 
 ## 7. 安全与隐私
 
-- 运行时仅导入 `node:path`、`node:fs`（只读 `realpathSync` / `lstatSync` 检查链接）、`node:os`，无网络、无子进程、无安装脚本、无第三方运行时依赖。
-- 不读取 Codex 的登录凭证；不调用 Codex；不向外部上传内容。
-- 不把 Codex 的回答、用户原始请求、工具参数全文或日志写入插件状态。追加提醒只含固定的安全模板、已验证的 ISO 时间、短 ID 与绝对工作区路径。
+- quota 监听层（`index.js` 的 applyQuota + `lib/`）只导入 `node:path`/`node:fs`/`node:os` 等内置模块，无网络、无子进程、无安装脚本。包内 vendored Advisor 会按其原有行为启动本机 Codex app-server、调用模型；它无第三方运行时依赖，Client 只请求本机 DSH 路由。
+- quota 监听层不读取 Codex 的登录凭证、不调用 Codex、不向外部上传内容。自动模式的续跑由包内 Advisor 发送到同一个 Codex 线程；如果 cwd 下的 `CONTINUE.md` 是安全常规文件，其内容会作为指令发给 Codex（用户开启自动模式即授权了这一路径），因此 UI 提醒用户在等待前审阅并删除秘密。
+- quota 监听层的状态不把 Codex 的回答、用户原始请求、工具参数全文或日志写入插件状态；追加提醒只含固定的安全模板、已验证的 ISO 时间、短 ID 与绝对工作区路径。Advisor 自身沿用其既有的会话摘要/状态文件（`~/.dsh/codex-advisor`）。
 - 不写 `PROGRESS.md` / `CONTINUE.md`：这是 DSH 在看到提醒后用自己的正常文件工具完成的。用户应在转交前审阅、删去秘密。
 - 插件的安全边界止于“提醒 + 建议路径”；它不能强迫模型服从，也不能替代 OS/DSH 的权限控制。没有扩展真实权限的代码。
 
@@ -161,19 +176,23 @@ DSH session
 | 其他插件用 `value` 重写了决定 | 不追加，保留重写结果，状态记 `lastInternalError` |
 | Host 在返回结果前崩溃 / 直接在没有 DSH 的 Codex App 里耗尽额度 | 插件收不到事件，不能提醒。这是事件驱动方案的明确边界 |
 | DSH 模型忽略提醒 | 插件不是强制器；用户检查文件是否真的出现 |
+| 自动模式开启但 DSH 被关闭/重载 | 权限与计时器只在当前 Host 内存；回到手动模式，不补发旧任务 |
+| 到达 5h01m 时工作区不安全 | 自动发送被拒绝，状态 `failed`，不把文件内容发出去，不循环重试 |
+| 到达时网络/代理断开，或额度仍不足 | 状态 `failed` 并显示错误，只尝试一次；用户重新开关可显式授权重试 |
+| 自动发送成功前用户又完成了一次普通轮次 | `markSuccess` 取消旧计时，不重复发送 |
 
 ## 9. 兼容性与测试策略
 
 - 运行目标：DSH `0.3.0-rc.4` 的 Host `tools/post-execute` / `workingDirectory` 契约。
-- 识别目标：实际依赖的 `chunbo824-tech/dsh-codex-advisor` fork（代码提交 `51e5637`）的 `codex_ask` / `codex_poll` 输出（包版本字段仍写 0.11.17，不能只用版本号识别）；本轮还直接比对了原作者公开 tag `v0.11.17` 与其 main `4a46f0a` 源码。上游有同一结构化额度失败，**没有** fork 的 cwd 接口；上述按版本的说明已分清。只依赖结果事实“工具名 + 结构化 code + 可选 reset/quota 字段 + 短 ID”，以及本插件自己观察到的 running → terminal 关联。
-- 单元测试使用 Node 内置 `node:test`，不调用 Codex、不消耗 Codex 额度、不触网。v1.1.0 共 25 项，覆盖：配置、直接/延迟轮询额度错误真假阳性、历史失败防重、以 turn/thread 关联且一次有效、重置时间、路径包含/白名单、DSH home 拒绝、交接路径符号链接逃逸、提醒文本、追加决定不破坏结果、每会话诊断隔离、只在追加后更新诊断、cleanup。
+- 识别目标：包内 `chunbo824-tech/dsh-codex-advisor` fork v0.12.0 的 `codex_ask` / `codex_poll` 输出；原作者公开 tag `v0.11.17` 与 main `4a46f0a` 仅作来源/接口比较，其基本额度失败结构相同但没有 fork 的 cwd、自动续跑。quota 层只依赖结果事实“工具名 + 结构化 code + 可选 reset/quota 字段 + 短 ID”，以及本插件自己观察到的 running → terminal 关联。
+- 单元测试使用 Node 内置 `node:test`，不调用真实 Codex、不消耗额度、不触网。v1.2.0 quota 层 25 项，覆盖配置、直接/延迟轮询额度错误真假阳性、历史失败防重、turn/thread 关联且一次有效、重置时间、路径包含/白名单、DSH home 拒绝、交接路径符号链接逃逸、提醒文本、追加决定及每会话诊断。已复制的 Advisor v0.12.0 另有 88 项测试，其中 8 项验证自动模式：精确 18,060,000ms、按会话、反复观测去重、取消/重开、成功取消旧计划、失败不循环、工作区拒绝、经真实 `codex_ask` 工具结果的定时武装和到期发送。两者均用 fake app-server/可控时钟，不触发真实额度。
 - 发布前执行 `npm test`、`npm pack --dry-run`，对真实 DSH 做本地 bundle 安装验证；实际额度耗尽不在发布验证中刻意制造，若未做端到端额度触发须明确标注。
 
 ## 10. 致谢与引用
 
 - **DeepSeek Harness（DSH）**：Host 插件、`tools/post-execute` waterfall、`workingDirectory`、工具注册与 bundle 契约来自该平台。本插件只使用公开契约，没有复制宿主源代码。DSH 以 MIT 许可发布：<https://github.com/deepseek-ai/deepseek-harness>。
-- **Awenforever/dsh-codex-advisor**（原作者，MIT）：本插件与其 `codex_ask` / `codex_poll`、额度错误及配额字段的输出约定配合，尤其感谢它让 DSH 会话可复用本机 Codex 登录；未复制或修改其代码，也不把它作为运行时依赖。上游：<https://github.com/Awenforever/dsh-codex-advisor>，公开 tag `v0.11.17` / main `4a46f0a`。
-- **chunbo824-tech/dsh-codex-advisor**（MIT 上游项目的 fork，main `a8683ea`，实质补丁提交 `51e5637`，父提交 `4a46f0a`）：本机实际安装的 Advisor 检出，自报 `version: 0.11.17` 但含 per-call `cwd` / `allowedCwdRoots` 等本地补丁；本插件文档中依赖这些能力的指导仅适用于它。仓库：<https://github.com/chunbo824-tech/dsh-codex-advisor>。
+- **Awenforever/dsh-codex-advisor**（原作者，MIT）：提供了持久 Codex 会话、`codex_ask` / `codex_poll`、额度错误与配额字段、UI 和本机 Codex 登录复用。v1.2.0 包内的 vendor/客户端副本保留其 MIT 许可与署名。上游：<https://github.com/Awenforever/dsh-codex-advisor>，公开 tag `v0.11.17` / main `4a46f0a`。
+- **chunbo824-tech/dsh-codex-advisor**（MIT 上游项目的 fork，v0.12.0 / main `09f907a`，基于 `4a46f0a`）：本包直接内置了这个 fork 的 Host 与 Client（根 client 仅按 DSH 模块契约改 id）。它含 per-call `cwd`、`allowedCwdRoots`、模型回退以及 v0.12.0 的可选自动续跑。仓库：<https://github.com/chunbo824-tech/dsh-codex-advisor>，见其中 `docs/LOCAL-PATCHES.md`。
 - Node.js 内置模块：无其他第三方依赖。
 
 Markdown 链接使用相对仓库路径；外部链接只在上面的致谢和 README 中作为署名引用，不在运行时访问。

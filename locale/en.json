@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Codex quota handoff",
-    "description": "When Codex runs out of quota, reminds DSH to save project progress and prepare a manual continuation prompt for a fresh Codex window. It never sends the prompt."
+    "description": "Codex quota failure hands off progress to DSH. Includes Codex Advisor: its card switch defaults to manual mode, or opt in to automatic same-thread continuation 5 h 01 min after the failure."
   }
 }
