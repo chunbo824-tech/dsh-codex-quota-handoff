@@ -49,6 +49,27 @@ test('bridge validation rejects extra raw error data and overlong identifiers', 
   assert.equal(validateBridgeEvent({ ...event, cwd: 'relative/path' }), false);
 });
 
+test('hook writes metadata-only diagnostics explaining filter outcomes without payload text', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'quota-hook-diag-'));
+  try {
+    processHookInput(quotaPayload, { dshHome: dir, now: NOW });
+    processHookInput({ ...quotaPayload, status: 'completed' }, { dshHome: dir, now: NOW });
+    processHookInput({ ...quotaPayload, error: 'network timeout' }, { dshHome: dir, now: NOW });
+    const file = join(dirsFor(dir).root, 'hook-diagnostics.ndjson');
+    const lines = readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(lines.map((line) => line.reason), ['accepted', 'not-failed', 'no-quota-signal']);
+    assert.equal(lines[0].outcome, 'spooled');
+    assert.equal(lines[0].event_name, 'PostModelRequest');
+    assert.equal(lines[0].error_matches_quota, true);
+    const all = JSON.stringify(lines);
+    assert.equal(all.includes('PRIVATE_USER_PROMPT'), false);
+    assert.equal(all.includes('thread-abc-123'), false);
+    assert.equal(all.includes('D:\\\\work\\\\demo'), false);
+    assert.equal(all.includes("You've hit your usage limit"), false);
+    assert.equal(all.includes('network timeout'), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the standalone Codex hook consumes PostModelRequest on stdin and spools an event', () => {
   const dir = mkdtempSync(join(tmpdir(), 'quota-hook-'));
   try {

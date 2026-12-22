@@ -20,7 +20,7 @@ function filesUnder(dir) {
 
 test('manifest is an MIT all-in-one DSH bundle with the bundled Advisor client and all declared files present', () => {
   assert.equal(pkg.name, 'dsh-codex-quota-handoff');
-  assert.equal(pkg.version, '1.5.1');
+  assert.equal(pkg.version, '1.5.2');
   assert.equal(pkg.license, 'MIT');
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');

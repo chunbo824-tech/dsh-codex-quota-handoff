@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.2 — 2026-12-23
+
+- Add a metadata-only `hook-diagnostics.ndjson` at the Codex hook boundary: event name, status, presence/length of an error, whether the quota keyword matched, filter reason, and spool write error code. It never records source ids, cwd, prompt, transcript, provider error text, or any raw payload. This distinguishes "hook not invoked" from "invoked but filtered" at the next natural quota failure without synthetic delivery.
+
 ## 1.5.1 — 2026-12-23
 
 - **External bridge ordering fix.** Register the new writer session's quota incident before calling `sessionController.prompt` (the DSH host can start processing the queued message before the admission promise resolves). This makes the writer's first `quota_handoff_template` / `quota_handoff_validate` call see the current incident instead of `E_NO_INCIDENT`. If prompt admission fails, the writer incident binding is removed and marked failed.

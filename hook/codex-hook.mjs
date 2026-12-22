@@ -86,6 +86,39 @@ export function eventFromCodexHook(payload, { now = Date.now() } = {}) {
   };
 }
 
+/**
+ * Metadata-only diagnostic for the hook invocation boundary. Never include
+ * identifiers, cwd, transcript, prompt, or provider error text here.
+ */
+export function diagnoseHookPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { reason: 'not-object' };
+  const eventName = typeof payload.hook_event_name === 'string' ? payload.hook_event_name.slice(0, 64) : null;
+  const status = typeof payload.status === 'string' ? payload.status.slice(0, 32) : null;
+  const errorText = [textOf(payload.error), textOf(payload.error_message), textOf(payload.message)].filter(Boolean).join('\n');
+  const base = {
+    event_name: eventName,
+    status,
+    error_present: Boolean(errorText),
+    error_length: Math.min(errorText.length, 1000000),
+    error_matches_quota: QUOTA_PATTERN.test(errorText),
+  };
+  if (eventName !== HOOK_EVENT) return { ...base, reason: 'unexpected-event' };
+  if (String(payload.status ?? '').toLowerCase() !== 'failed') return { ...base, reason: 'not-failed' };
+  if (!base.error_matches_quota) return { ...base, reason: 'no-quota-signal' };
+  if (typeof payload.session_id !== 'string' || !payload.session_id.trim()) return { ...base, reason: 'missing-session-id' };
+  const cwd = typeof payload.cwd === 'string' ? payload.cwd.trim() : '';
+  if (!cwd || !(isAbsolute(cwd) || win32.isAbsolute(cwd))) return { ...base, reason: 'missing-or-relative-cwd' };
+  return { ...base, reason: 'accepted' };
+}
+
+function writeHookDiagnostic(dshHome, summary, now) {
+  try {
+    const root = bridgeRoot(dshHome);
+    mkdirSync(root, { recursive: true });
+    appendFileSync(join(root, 'hook-diagnostics.ndjson'), JSON.stringify({ at: new Date(now).toISOString(), ...summary }) + '\n');
+  } catch { /* diagnostics must never break the hook */ }
+}
+
 export function bridgeRoot(dshHome = process.env.DSH_HOME || join(homedir(), '.dsh')) {
   return join(resolve(dshHome), 'codex-quota-handoff');
 }
@@ -115,10 +148,25 @@ export function writeEvent(event, { dshHome = process.env.DSH_HOME || join(homed
 
 export function processHookInput(input, { dshHome = process.env.DSH_HOME || join(homedir(), '.dsh'), now = Date.now() } = {}) {
   let payload;
-  try { payload = typeof input === 'string' ? JSON.parse(input) : input; } catch { return null; }
+  try { payload = typeof input === 'string' ? JSON.parse(input) : input; }
+  catch {
+    writeHookDiagnostic(dshHome, { reason: 'invalid-json', input_bytes: typeof input === 'string' ? input.length : 0 }, now);
+    return null;
+  }
   const event = eventFromCodexHook(payload, { now });
-  if (!event) return null;
-  return writeEvent(event, { dshHome, now });
+  const diagnostic = diagnoseHookPayload(payload);
+  if (!event) {
+    writeHookDiagnostic(dshHome, diagnostic, now);
+    return null;
+  }
+  try {
+    const path = writeEvent(event, { dshHome, now });
+    writeHookDiagnostic(dshHome, { ...diagnostic, outcome: 'spooled' }, now);
+    return path;
+  } catch (error) {
+    writeHookDiagnostic(dshHome, { ...diagnostic, outcome: 'write-error', error_code: String(error?.code ?? error?.name ?? 'ERROR').slice(0, 64) }, now);
+    throw error;
+  }
 }
 
 function main() {
