@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -90,6 +90,10 @@ function writeValidContract(project, incident) {
   writeFileSync(path.join(project, 'project.md'), projectBytes);
   writeFileSync(path.join(dir, 'PROGRESS.md'), progress);
   writeFileSync(path.join(dir, 'CONTINUE.md'), cont);
+  // Avoid filesystem mtime granularity making a write made in the same
+  // millisecond as failed_at look older on Linux CI.
+  const afterFailure = new Date(Date.parse(incident.failedAt ?? incident.at) + 2000);
+  for (const name of ['PROGRESS.md', 'CONTINUE.md']) utimesSync(path.join(dir, name), afterFailure, afterFailure);
   const hash = (value) => createHash('sha256').update(value).digest('hex');
   const manifest = {
     schema: 'dsh.codex.quota-handoff', version: '1.0.0',
@@ -114,6 +118,7 @@ function writeValidContract(project, incident) {
     },
   };
   writeFileSync(path.join(dir, 'MANIFEST.json'), JSON.stringify(manifest, null, 2) + '\n');
+  utimesSync(path.join(dir, 'MANIFEST.json'), afterFailure, afterFailure);
 }
 
 test('quota result gets one reminder appended to existing content, no rewrite', async () => {
