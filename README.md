@@ -193,7 +193,7 @@ Do not assume anything marked UNKNOWN is true.
 - **只对经由这个 DSH Host 的 `codex_ask` / `codex_poll` 可见的失败触发。** 直接另开 Codex Desktop 用的会话、或 DSH Host 在工具结果返回前已崩溃，本插件不会知道。
 - 它是在同一结果后面追加文字的提醒，不是硬性权限拦截；DSH 是否完全照做仍需用户看文件。它也不会自动处理新账户、新限额或重置后的续跑。
 - 不保证上游未来版本的错误码/结果字段永远不变；升级 `dsh-codex-advisor` 后应跑测试并观察 `quota_handoff_status`。
-- 本仓库的 `npm test` 用 Node 内置测试框架和临时假目录验证，不触网、不调用 Codex、不测量/消耗 Codex 额度。发布前完整测试与 `npm pack` 结果记录在 release notes 中。v1.0.0 发布验证**没有调用真实 Codex 触发额度耗尽**（验证环境为防网络/IP风险主动关闭了 Codex）；真实额度失败的结果格式兼容性由仿真夹具覆盖，端到端真实额度路径未验证。
+- 本仓库的 `npm test` 用 Node 内置测试框架和临时假目录验证，不触网、不调用 Codex、不测量/消耗 Codex 额度。发布前完整测试与 `npm pack` 结果记录在 release notes 中。v1.0.1 发布验证**没有调用真实 Codex 触发额度耗尽**（验证环境为防网络/IP风险主动关闭了 Codex）；真实额度失败的结果格式兼容性由仿真夹具覆盖，端到端真实额度路径未验证。
 
 详细设计、威胁模型与本次验证记录：[docs/DESIGN.md](docs/DESIGN.md)、[docs/VERIFICATION.md](docs/VERIFICATION.md)。
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 — 2026-12-22
+
+- Fix `pathInside()` to use the path implementation selected by its `platform` argument. This makes the Windows-style containment test pass on Linux CI; native runtime behavior is unchanged.
+- First GitHub Actions CI exposed the cross-platform test failure; this patch is the green follow-up release.
+
 ## 1.0.0 — 2026-12-22
 
 - Initial public release.
