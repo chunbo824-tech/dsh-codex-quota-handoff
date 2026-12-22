@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0 — security hardening from independent review (not yet re-reviewed)
+
+- **Hook mutations require a user-set config gate.** `allowHookSetup` defaults to `false`; the model-supplied `userApproved` argument alone can no longer install/remove hooks. Hook merging now strips only our own handlers and preserves other handlers, matcher metadata and groups; non-array/unrecognized structures are rejected. Backups and temp files use exclusive unique names.
+- **External bridge is now opt-in.** Default `externalBridge:false`; enabling it requires an explicit non-empty `workspaceRoots` allowlist. Hook events no longer include raw provider error text, must be absolute-cwd, bounded, have no unknown fields, and older than 24h are quarantined. Failed-event quarantine records only IDs, not the event body.
+- **Workspace binding.** Automatic failures use the actual bound Codex thread cwd instead of re-reading the session's current cwd; preflight failures carry the resolved cwd. At due time Advisor verifies the DSH session workspace via `workingDirectory.get` equals the verified handoff workspace and sends an explicit `cwd` in the continuation prompt (resolved from same-bound workspace). `keysForWorkspace` no longer case-folds on POSIX.
+- **Snapshot consistency.** The contract validator now opens bounded files through file descriptors, rejects symlinked authoritative-input ancestors/oversized inputs, requires canonical ISO times, duplicate task entries, and returns the validated text snapshot used directly by the wake prompt instead of re-reading files.
+- **Route authorization.** Advisor HTTP routes now require successful DSH `connection.admit` with an owner principal on every platform; missing admission service fails closed (503). Removed desktop deployment-shape bypass and the cross-plugin prefix route cleanup. Snapshot no longer spawns app-server.
+- **Package allowlist.** npm now ships only runtime/vendor runtime/`docs/HANDOFF-CONTRACT.md`/README/CHANGELOG/LICENSE; internal verification docs, local reports, vendor READMEs and historical docs are excluded.
+- Existing v1.4.0 release assets and data in old npm tarballs were NOT rewritten; treat them as pre-fix.
+
 ## 1.4.0 — 2026-12-22
 
 - **Hard new-window handoff contract v1.0.0.** Auto mode no longer arms on "two non-empty fresh files". It requires `PROGRESS.md`, `CONTINUE.md` and `MANIFEST.json` and runs deterministic contract validation. The manifest binds the current incident, failed/reset time, workspace, project goal/constraints, current authoritative-input hashes, phase, complete task status buckets, evidence arrays, next step, and SHA-256/byte count of both Markdown bodies. PROGRESS must contain the seven exact required headings; CONTINUE the five. Placeholders, stale mtimes (<= failed_at), wrong incident, missing inputs, wrong hashes, cross-file mismatches, or empty sections fail with `E_*` errors.

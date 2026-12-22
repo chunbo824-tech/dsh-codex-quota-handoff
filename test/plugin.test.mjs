@@ -276,6 +276,13 @@ test('hook setup refuses to write without explicit user approval and returns a m
   assert.equal(refused.ok, false);
   assert.equal(refused.consentRequired, true);
   assert.match(refused.manualGuide, /PostModelRequest/);
+  const stillRefused = await setupTool.execute({ action: 'install', userApproved: true }, execFor(project));
+  assert.equal(stillRefused.ok, false, 'a model-supplied userApproved flag alone is not trusted authorization');
+  assert.equal(stillRefused.consentRequired, true);
+  const optIn = setup({ root: project, config: { allowHookSetup: true } });
+  const needsActualConsent = await optIn.registered.get('quota_handoff_setup').execute({ action: 'install' }, execFor(project));
+  assert.equal(needsActualConsent.ok, false);
+  optIn.dispose();
   const after = await setupTool.execute({ action: 'status' }, execFor(project));
   assert.equal(after.codexHook.installed, before.codexHook.installed, 'no hook was installed without consent');
   h.dispose();

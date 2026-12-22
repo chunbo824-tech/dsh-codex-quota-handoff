@@ -40,18 +40,28 @@ const failure = (tool = 'codex_ask', value = quotaValue) => ({
 });
 
 test('config defaults and validation are deterministic', () => {
-  assert.deepEqual(resolveConfig(), { enabled: true, handoffDir: '.codex-handoff', workspaceRoots: [], externalBridge: true });
+  assert.deepEqual(resolveConfig(), { enabled: true, handoffDir: '.codex-handoff', workspaceRoots: [], externalBridge: false, allowHookSetup: false });
   assert.equal(resolveConfig({ enabled: false }).enabled, false);
   assert.equal(resolveConfig({ handoffDir: 'docs\\handoff' }).handoffDir, 'docs/handoff');
   for (const value of [
     null, [], 'x', { enabled: 'yes' }, { handoffDir: '../outside' }, { handoffDir: '/absolute' },
     { handoffDir: 'C:\\absolute' }, { handoffDir: '' }, { workspaceRoots: ['relative'] },
-    { workspaceRoots: 'C:\\work' }, { unknown: true },
+    { workspaceRoots: 'C:\\work' }, { unknown: true }, { externalBridge: true },
+    { allowHookSetup: 'yes' },
   ]) {
     // null means "no config" and is intentionally accepted.
     if (value === null) assert.deepEqual(resolveConfig(null), resolveConfig());
     else assert.throws(() => resolveConfig(value), ConfigError);
   }
+});
+
+test('external bridge is opt-in and requires an explicit workspace allowlist', () => {
+  const roots = [process.cwd()];
+  const config = resolveConfig({ externalBridge: true, workspaceRoots: roots });
+  assert.equal(config.externalBridge, true);
+  assert.equal(config.workspaceRoots.length, 1);
+  assert.equal(resolveConfig().externalBridge, false);
+  assert.equal(resolveConfig().allowHookSetup, false);
 });
 
 test('only structured quota failures from side-effecting Codex tools trigger', () => {

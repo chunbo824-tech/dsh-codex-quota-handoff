@@ -20,7 +20,7 @@ function filesUnder(dir) {
 
 test('manifest is an MIT all-in-one DSH bundle with the bundled Advisor client and all declared files present', () => {
   assert.equal(pkg.name, 'dsh-codex-quota-handoff');
-  assert.equal(pkg.version, '1.4.0');
+  assert.equal(pkg.version, '1.5.0');
   assert.equal(pkg.license, 'MIT');
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
@@ -40,8 +40,8 @@ test('manifest is an MIT all-in-one DSH bundle with the bundled Advisor client a
   assert.match(read('cordis.patch.yml'), /id: codex-quota-handoff/);
   assert.match(read('cordis.patch.yml'), /name: dsh-codex-quota-handoff/);
   assert.match(read('client.js'), /^window\.__ModuleLoader__\.load\(\{\n  id: 'dsh-codex-quota-handoff',/);
-  assert.equal(JSON.parse(read('vendor/dsh-codex-advisor/package.json')).version, '0.14.0');
-  assert.match(read('vendor/dsh-codex-advisor/PROVENANCE.md'), /f624162/);
+  assert.equal(JSON.parse(read('vendor/dsh-codex-advisor/package.json')).version, '0.15.0');
+  assert.match(read('vendor/dsh-codex-advisor/PROVENANCE.md'), /9b800f6/);
 });
 
 test('both locales describe the delivered capability, not template copy', () => {

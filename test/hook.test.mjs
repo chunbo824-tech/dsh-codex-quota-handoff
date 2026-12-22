@@ -33,10 +33,20 @@ test('the Codex hook narrows structured quota failures without carrying prompts'
   assert.equal(event.reset_at, '2026-12-22T13:23:56.000Z');
   assert.match(event.id, /^[a-f0-9]{24}$/);
   assert.equal(JSON.stringify(event).includes('PRIVATE_USER_PROMPT'), false);
+  assert.equal(JSON.stringify(event).includes('usage limit'), false, 'raw error text must not leave the hook');
+  assert.equal(Object.hasOwn(event, 'error'), false);
   assert.equal(eventFromCodexHook({ ...quotaPayload, status: 'completed' }), null);
   assert.equal(eventFromCodexHook({ ...quotaPayload, hook_event_name: 'Stop' }), null);
   assert.equal(eventFromCodexHook({ ...quotaPayload, error: 'HTTP 429 rate limit exceeded; retry soon' }), null);
   assert.equal(eventFromCodexHook({ ...quotaPayload, session_id: '' }), null);
+});
+
+test('bridge validation rejects extra raw error data and overlong identifiers', () => {
+  const event = eventFromCodexHook(quotaPayload, { now: NOW });
+  assert.equal(validateBridgeEvent(event), true);
+  assert.equal(validateBridgeEvent({ ...event, error: 'sensitive raw provider error' }), false);
+  assert.equal(validateBridgeEvent({ ...event, session_id: 'x'.repeat(257) }), false);
+  assert.equal(validateBridgeEvent({ ...event, cwd: 'relative/path' }), false);
 });
 
 test('the standalone Codex hook consumes PostModelRequest on stdin and spools an event', () => {

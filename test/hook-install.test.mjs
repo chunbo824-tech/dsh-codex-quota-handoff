@@ -65,6 +65,40 @@ test('hook installer fails loudly on malformed existing Codex hooks JSON', () =>
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
+test('removing our handler preserves other handlers that share its matcher group and group metadata', () => {
+  const f = fixture();
+  try {
+    installCodexHook({ ...f, nodeExecutable: 'node' });
+    const file = hooksJsonPath(f.codexHome);
+    const doc = JSON.parse(readFileSync(file, 'utf8'));
+    const ours = doc.hooks.PostModelRequest[0].hooks[0];
+    doc.hooks.PostModelRequest = [{
+      matcher: 'model=example*',
+      description: 'keep this metadata',
+      hooks: [ours, { type: 'command', command: 'node another-watcher.mjs', timeout: 9 }],
+    }];
+    writeFileSync(file, JSON.stringify(doc));
+    const removed = removeCodexHook({ codexHome: f.codexHome });
+    assert.equal(removed.removed, true);
+    const after = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(after.hooks.PostModelRequest.length, 1);
+    assert.equal(after.hooks.PostModelRequest[0].matcher, 'model=example*');
+    assert.equal(after.hooks.PostModelRequest[0].description, 'keep this metadata');
+    assert.deepEqual(after.hooks.PostModelRequest[0].hooks, [{ type: 'command', command: 'node another-watcher.mjs', timeout: 9 }]);
+    assert.equal(codexHookStatus(f).installed, false);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test('hook installer refuses non-array PostModelRequest instead of discarding it', () => {
+  const f = fixture();
+  try {
+    const file = hooksJsonPath(f.codexHome);
+    writeFileSync(file, JSON.stringify({ hooks: { PostModelRequest: { custom: true } } }));
+    assert.throws(() => installCodexHook({ ...f, nodeExecutable: 'node' }), (error) => error.code === 'CODEX_HOOKS_SHAPE');
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).hooks, { PostModelRequest: { custom: true } });
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
 test('manual guide explains how to complete setup without granting computer use', () => {
   const f = fixture();
   try {

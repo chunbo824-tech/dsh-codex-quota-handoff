@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const HOOK_EVENT = 'PostModelRequest';
@@ -56,11 +56,14 @@ export function eventFromCodexHook(payload, { now = Date.now() } = {}) {
   if (String(payload.status ?? '').toLowerCase() !== 'failed') return null;
   const errorText = [textOf(payload.error), textOf(payload.error_message), textOf(payload.message)].filter(Boolean).join('\n');
   if (!QUOTA_PATTERN.test(errorText)) return null;
-  const sessionId = typeof payload.session_id === 'string' && payload.session_id.trim() ? payload.session_id.trim() : null;
+  const bounded = (value, max) => typeof value === 'string' && value.trim() && value.length <= max ? value.trim() : null;
+  const sessionId = bounded(payload.session_id, 256);
   if (!sessionId) return null;
-  const threadId = payload.thread_id ?? payload.session_id ?? null;
-  const turnId = payload.turn_id ?? null;
-  const cwd = typeof payload.cwd === 'string' && payload.cwd.trim() ? payload.cwd.trim() : null;
+  const threadId = bounded(payload.thread_id ?? payload.session_id, 256);
+  const turnId = bounded(payload.turn_id, 256);
+  const cwd = bounded(payload.cwd, 1024);
+  if (!cwd || !(isAbsolute(cwd) || win32.isAbsolute(cwd))) return null;
+  const transcriptPath = bounded(payload.transcript_path, 4096);
   const observedAt = iso(now) ?? new Date().toISOString();
   const resetAt = resetAtFromPayload(payload);
   const fingerprint = createHash('sha256')
@@ -74,13 +77,12 @@ export function eventFromCodexHook(payload, { now = Date.now() } = {}) {
     hook_event: HOOK_EVENT,
     observed_at: observedAt,
     session_id: sessionId,
-    thread_id: typeof threadId === 'string' ? threadId : null,
-    turn_id: typeof turnId === 'string' ? turnId : null,
+    thread_id: threadId,
+    turn_id: turnId,
     cwd,
-    model: typeof payload.model === 'string' ? payload.model : null,
-    transcript_path: typeof payload.transcript_path === 'string' ? payload.transcript_path : null,
+    model: bounded(payload.model, 128),
+    transcript_path: transcriptPath,
     reset_at: resetAt,
-    error: errorText.replace(/\s+/g, ' ').trim().slice(0, 1200),
   };
 }
 

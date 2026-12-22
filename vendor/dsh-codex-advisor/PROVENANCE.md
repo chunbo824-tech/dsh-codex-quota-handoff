@@ -2,10 +2,10 @@
 
 This directory is a vendored runtime snapshot of the fork
 [`chunbo824-tech/dsh-codex-advisor`](https://github.com/chunbo824-tech/dsh-codex-advisor),
-version **0.14.0** (the `package.json` here is the fork's package metadata).
+version **0.15.0** (the `package.json` here is the fork's package metadata).
 
-- Source commit: `f62416200c9d487ba996fcc8a4df4e92802b91c6` (`v0.14 contract gate + cleaned legacy docs`)
-- Parent: `5501a89` (file-gated new-thread auto resume v0.13.0), based on upstream main `4a46f0a` / upstream `0.11.17` (`b67fa1a`).
+- Source commit: `9b800f6b54ffb9e148c3bb0271435199c5837214` (`security: bind auto resume workspace and require host route admission`)
+- Parent: `f624162` (v0.14 contract gate + cleaned legacy docs), based on upstream main `4a46f0a` / upstream `0.11.17` (`b67fa1a`).
 - Copied runtime: `index.js`, `lib/`, `locale/`, `package.json`, `LICENSE`, `README.md`, `docs/`, `cordis.patch.yml`, `icon.svg`.
 - The owning quota package's root `client.js` is a copy of the fork's `client.js` at the same commit with **one** change: the DSH module-loader id is `dsh-codex-quota-handoff` rather than `dsh-codex-advisor`. DSH requires a client module id to equal its owning package name. Slot ids, locale namespace, UI behavior and HTTP endpoints (`plugins/dsh-codex-advisor/...`) are unchanged.
 - The outer `index.js` calls the exported `apply` from this copy as part of the same single bundle; `advisor: false` skips it. This file is attribution/provenance and is not executed.

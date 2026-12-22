@@ -339,7 +339,8 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
       name: 'quota_handoff_setup',
       description: [
         'Configure (or inspect/remove) the Codex→DSH quota-handoff Hook.',
-        'On the first deployment, ASK THE USER ONCE for permission before calling action=install with userApproved:true.',
+        'Mutating actions are disabled unless the USER has set the non-default config allowHookSetup=true in the DSH UI.',
+        'Before an authorized install, ASK THE USER ONCE for permission and pass userApproved:true. This argument is not proof of consent by itself.',
         'Explain that this may modify $CODEX_HOME/hooks.json, copy a local hook script, and — if computer-use permission is granted — let DSH review/trust the new hook in Codex.',
         'If the user declines, do not install: stop this onboarding, do not start automatic mode, and present the returned manualGuide for manual setup.',
         'After install, Codex still requires its own Hooks review/trust; verify that separately.',
@@ -365,15 +366,25 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
             return { ok: true, codexHook: codexHookStatus({ dshHome }), guide: codexHookStatus({ dshHome }).installed ? undefined : manualCodexHookGuide(dshHome) };
           }
           if (action === 'remove') {
+            if (config.allowHookSetup !== true) {
+              return {
+                ok: false, consentRequired: true, stopConversation: true,
+                message: 'Hook removal is disabled by default. The user must explicitly enable allowHookSetup in the DSH configuration UI or remove the handler manually.',
+                manualGuide: manualCodexHookGuide(dshHome),
+              };
+            }
+            if (args?.userApproved !== true) {
+              return { ok: false, consentRequired: true, stopConversation: true, message: 'Ask the user before removing the hook.', manualGuide: manualCodexHookGuide(dshHome) };
+            }
             return { ok: true, removed: removeCodexHook(), note: 'Codex may still list/trust the now-removed hook until its next scan.' };
           }
           if (action === 'install') {
-            if (args?.userApproved !== true) {
+            if (config.allowHookSetup !== true || args?.userApproved !== true) {
               return {
                 ok: false,
                 consentRequired: true,
                 stopConversation: true,
-                message: 'Ask the user once for permission to modify Codex hooks and use computer operation to finish its Hook trust. Do not install unless they say yes. If they decline, stop this onboarding and present manualGuide.',
+                message: 'No trusted user authorization for hook-file mutation. The model-supplied userApproved flag alone is not enough; the user must set allowHookSetup=true in the DSH configuration UI and explicitly ask for installation. Otherwise stop and present manualGuide.',
                 manualGuide: manualCodexHookGuide(dshHome),
               };
             }
