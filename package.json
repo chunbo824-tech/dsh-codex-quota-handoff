@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-quota-handoff",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "All-in-one DSH plugin: saves a Codex quota failure for handoff, includes the Codex Advisor fork (tools, UI, quota card), and opts in to automatic continuation 5 h 01 min after the quota failure.",
   "license": "MIT",
   "author": "chunbo824-tech",

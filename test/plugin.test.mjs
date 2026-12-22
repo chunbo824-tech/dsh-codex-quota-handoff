@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -52,6 +53,65 @@ function quotaResult(overrides = {}) {
 }
 function execFor(project) {
   return { name: 'codex_ask', agent: { id: 'session-1' }, arguments: { workspace: project }, signal: new AbortController().signal };
+}
+
+function writeValidContract(project, incident) {
+  const dir = path.join(project, '.codex-handoff');
+  mkdirSync(dir, { recursive: true });
+  const nextText = 'Read project.md and verify the accepted fixture task before claiming any result.';
+  const progress = [
+    '# PROGRESS — contract fixture', '',
+    '## 项目目标与边界',
+    'The project goal is to verify the contract fixture from the accepted project brief, without inventing any result.',
+    'This block is intentionally detailed enough to serve as a usable new-window handoff: it names the goal, boundary, authority, actual phase, task status, evidence and next step so a new Codex conversation does not need to reread an old long chat.',
+    '', '## 权威输入',
+    'project.md is the current authoritative brief. All status below must be consistent with it. The constraint is that no test or fetch may be claimed as executed unless its actual command/output evidence is recorded by the new window.', '',
+    '## 当前阶段与任务状态',
+    'phase-1 is active: one accepted task, no in-progress, rework, blocked or not-started tasks.',
+    '', '## 已验证与证据',
+    'The project brief exists; this is the only fact currently recorded as verified.', '',
+    '## 变更文件',
+    'Only handoff files were written; no project source was changed.', '',
+    '## 测试与未验证',
+    'No project test has been run; verification after the next action remains an explicit unknown.', '',
+    '## 阻塞与下一步', '- No blocker.', `- ${nextText}`, '',
+  ].join('\n');
+  const cont = [
+    '# CONTINUE — new Codex window', '', `Work only here: ${project}`, 'Read PROGRESS.md and MANIFEST.json first.', '',
+    '## 开工定位', '- Start in phase-1 and read project.md for the current task boundary.', '',
+    '## 当前任务', '- Verify the accepted fixture task only; do not expand the task scope.', '',
+    '## 约束和授权', '- Workspace writes only; anything outside this project is unauthorized.', '',
+    '## 第一步', nextText, '',
+    '## 不要做', '- Do not retry an exhausted old thread or claim an unrun test passed.', '',
+  ].join('\n');
+  const projectBytes = Buffer.from('Current fixture brief: verify the accepted task.\n');
+  writeFileSync(path.join(project, 'project.md'), projectBytes);
+  writeFileSync(path.join(dir, 'PROGRESS.md'), progress);
+  writeFileSync(path.join(dir, 'CONTINUE.md'), cont);
+  const hash = (value) => createHash('sha256').update(value).digest('hex');
+  const manifest = {
+    schema: 'dsh.codex.quota-handoff', version: '1.0.0',
+    incident: { id: incident.incidentId, failed_at: incident.failedAt ?? incident.at, reset_at: incident.resetAt ?? null },
+    workspace: project, generated_at: new Date().toISOString(),
+    project: {
+      name: 'Contract fixture project', goal: 'Verify the new-window handoff contract fixture using only observed evidence.',
+      constraints: ['stay inside this workspace', 'do not invent test results'],
+      authoritative_inputs: [{ path: 'project.md', role: 'current fixture brief', sha256: hash(projectBytes) }],
+    },
+    phase: { id: 'phase-1', summary: 'One accepted task; no blockers; the fixture is ready for the documented next check.' },
+    tasks: { source: 'project.md', as_of: new Date().toISOString(), total: 1, accepted: ['T0 fixture task'], in_progress: [], rework: [], blocked: [], not_started: [] },
+    changes: ['No project source changed; only .codex-handoff files were written.'],
+    tests: ['No project test was run; recorded as unverified, not as pass.'],
+    verified: [{ claim: 'The project brief exists and was read.', evidence: 'project.md' }],
+    unverified: [{ item: 'Whether the next check succeeds', reason: 'It has not been run in this handoff.' }],
+    blockers: [],
+    next_step: { id: 'N1', text: nextText },
+    files: {
+      progress: { path: 'PROGRESS.md', bytes: Buffer.byteLength(progress), sha256: hash(progress) },
+      continue: { path: 'CONTINUE.md', bytes: Buffer.byteLength(cont), sha256: hash(cont) },
+    },
+  };
+  writeFileSync(path.join(dir, 'MANIFEST.json'), JSON.stringify(manifest, null, 2) + '\n');
 }
 
 test('quota result gets one reminder appended to existing content, no rewrite', async () => {
@@ -173,6 +233,35 @@ test('diagnostic reports last quota event, handoff paths, and no automatic send'
   const rendered = statusDef.output.render({}, after);
   assert.equal(rendered[0].type, 'text');
   assert.match(rendered[0].text, /"automaticSend": false/);
+});
+
+test('contract template and validator tools bind the current incident and reject missing files', async () => {
+  const { project } = context();
+  const h = setup({ root: project });
+  const exec = execFor(project);
+  await h.post[0](exec, quotaResult(), async () => ({ kind: 'accept' }));
+  const templateDef = h.registered.get('quota_handoff_template');
+  const validateDef = h.registered.get('quota_handoff_validate');
+  assert.ok(templateDef && validateDef, 'contract generation and validation tools are registered');
+  const template = await templateDef.execute({}, exec);
+  assert.equal(template.ok, true);
+  assert.equal(template.contract.version, '1.0.0');
+  const status = await h.registered.get('quota_handoff_status').execute({}, exec);
+  assert.equal(template.template.manifest.incident.id, status.lastIncident.incidentId);
+  assert.equal(template.template.manifest.workspace, project);
+  assert.match(template.template.progress, /@@填写:/);
+  assert.match(template.template.continue, /@@填写:/);
+  assert.equal(template.template.manifest.project.authoritative_inputs.length, 1);
+  const validation = await validateDef.execute({}, exec);
+  assert.equal(validation.ok, false);
+  assert.equal(validation.validation.primary_code, 'E_FILE_MISSING');
+  assert.equal(status.handoffContract.validation.primary_code, 'E_FILE_MISSING');
+  assert.equal(status.handoffContract.validation.expected_enforced, true);
+
+  writeValidContract(project, status.lastIncident);
+  const passed = await validateDef.execute({}, exec);
+  assert.equal(passed.ok, true, JSON.stringify(passed.validation?.errors?.slice(0, 3)));
+  assert.equal(passed.validation.expected_enforced, true);
 });
 
 test('hook setup refuses to write without explicit user approval and returns a manual guide', async () => {

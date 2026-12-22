@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 — 2026-12-22
+
+- **Hard new-window handoff contract v1.0.0.** Auto mode no longer arms on "two non-empty fresh files". It requires `PROGRESS.md`, `CONTINUE.md` and `MANIFEST.json` and runs deterministic contract validation. The manifest binds the current incident, failed/reset time, workspace, project goal/constraints, current authoritative-input hashes, phase, complete task status buckets, evidence arrays, next step, and SHA-256/byte count of both Markdown bodies. PROGRESS must contain the seven exact required headings; CONTINUE the five. Placeholders, stale mtimes (<= failed_at), wrong incident, missing inputs, wrong hashes, cross-file mismatches, or empty sections fail with `E_*` errors.
+- **Generation tools.** `quota_handoff_template` returns incident-specific manifest + Markdown skeletons; `quota_handoff_validate` returns `ok`/`primary_code`/`errors`/fixes. Manual reminders and external Hook writer prompts now require the three files, use `quota_handoff_template`, then `quota_handoff_validate`. `quota_handoff_status` includes current contract validation. An invalid bundle leaves auto mode at `waiting_handoff`; the due-time callback revalidates before prompting DSH to `codex_ask(new_thread:true)`.
+- **Same gate in both repos.** Advisor v0.14.0 adds `lib/handoff-contract.mjs`, shares its incident id with the quota status, records `handoff_validation` in auto state (UI shows the primary code), and updates the auto prompt to require a contract-validated bundle. This release adds the contract doc, templates, validator tests, and preserves the v1.3 dual-entry/loop behavior.
+- **Review boundary.** A NEW Codex window on `gpt-6.2-sol` wrote the design draft; DSH reviewed and implemented the deterministic content gate. The draft's durable trusted ledger, CAS/token receipts, semantic verification and atomic submission control plane were deliberately NOT claimed in v1.0.0. Validation proves shape, freshness, references and byte integrity; it cannot prove prose truth or authorization. Evidence/unknowns remain explicit, and high-stakes claims need review.
+
 ## 1.3.0 — 2026-12-22
 
 - **Two entry paths.** The original DSH `codex_ask`/`codex_poll` listener remains. A new Codex-facing `PostModelRequest` hook narrows structured `status:failed` quota errors and writes a local metadata-only event (`session_id/turn_id/cwd/model/observed_at/reset_at/transcript_path`; no prompt/transcript content) to `$DSH_HOME/codex-quota-handoff/inbox`. The DSH file-spool watcher consumes each event once; quarantines failures.

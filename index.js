@@ -27,6 +27,9 @@ import {
   manualCodexHookGuide,
   removeCodexHook,
 } from './lib/codex-hook-install.mjs';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { buildHandoffTemplate, validateHandoffBundle } from './vendor/dsh-codex-advisor/lib/handoff-contract.mjs';
 
 export const name = 'codex-quota-handoff';
 export const inject = ['tools'];
@@ -86,6 +89,29 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
     });
   }
 
+  function expectedFromState(state) {
+    const last = state.lastIncident;
+    if (!last || typeof last.incidentId !== 'string') return null;
+    return Object.freeze({
+      incidentId: last.incidentId,
+      failedAt: last.failedAt ?? last.at,
+      resetAt: last.resetAt ?? null,
+    });
+  }
+
+  async function validateForExec(exec) {
+    const state = stateFor(exec);
+    const workspace = await inspectWorkspace(exec, state);
+    if (!workspace.ok) return { workspace, validation: { ok: false, primary_code: 'E_WORKSPACE', errors: [] } };
+    const expected = expectedFromState(state);
+    if (!expected) return { workspace, validation: { ok: false, primary_code: 'E_NO_INCIDENT', errors: [] } };
+    return {
+      workspace,
+      expected,
+      validation: validateHandoffBundle(workspace.workspace, { handoffDir: config.handoffDir, expected }),
+    };
+  }
+
   async function afterTool(exec, result, next) {
     const decision = await next();
     let session;
@@ -101,7 +127,10 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
       }
 
       const workspace = await inspectWorkspace(exec, session);
-      const reminder = buildReminder(hit, workspace);
+      const advisor = getAdvisor();
+      const autoState = advisor?.autoStateFor?.(exec?.agent?.id) ?? null;
+      const incidentId = autoState?.incident_id ?? `manual-${randomUUID()}`;
+      const reminder = buildReminder({ ...hit, incidentId }, workspace);
 
       // PostToolDecision cannot contain both value and content. A rare
       // third-party value rewrite therefore keeps its decision; we never
@@ -128,8 +157,11 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
       session.pending.clear();
       trackPendingTurns(exec, result, session.pending);
       if (workspace.ok) session.lastError = null;
+      const at = new Date().toISOString();
       session.lastIncident = {
-        at: new Date().toISOString(),
+        at,
+        incidentId,
+        failedAt: autoState?.failed_at ?? at,
         tool: hit.tool,
         code: hit.code,
         resetAt: hit.resetAt,
@@ -160,12 +192,26 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
       onEvent: async (event) => {
         try {
           const writer = await dispatchExternalQuotaEvent(event, { ctx, config, dshHome });
+          const at = new Date().toISOString();
           externalState.handled += 1;
-          externalState.lastEventAt = new Date().toISOString();
+          externalState.lastEventAt = at;
           externalState.lastEventId = event.id;
           externalState.lastWriterSessionId = writer.sessionId;
           externalState.lastWriterWorkspace = writer.workspace;
           externalState.lastError = null;
+          const writerState = stateFor({ agent: { id: writer.sessionId } });
+          writerState.lastIncident = {
+            at,
+            incidentId: event.id,
+            failedAt: event.observed_at,
+            resetAt: event.reset_at ?? null,
+            threadId: event.thread_id ?? null,
+            turnId: event.turn_id ?? null,
+            tool: 'codex_hook',
+            code: QUOTA_CODE,
+            workspaceOk: true,
+            workspaceCode: 'OK',
+          };
           const advisor = getAdvisor();
           if (advisor && typeof advisor.noteExternalQuotaFailure === 'function') {
             advisor.noteExternalQuotaFailure({
@@ -173,6 +219,7 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
               failedAt: event.observed_at,
               resetAt: event.reset_at ?? null,
               threadId: event.thread_id ?? null,
+              incidentId: event.id,
             });
           }
         } catch (error) {
@@ -202,7 +249,15 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
       },
       execute: async (_args, exec) => {
         const state = stateFor(exec);
-        const report = statusReport({ config, state, workspace: await inspectWorkspace(exec, state) });
+        const workspace = await inspectWorkspace(exec, state);
+        const report = statusReport({ config, state, workspace });
+        const expected = expectedFromState(state);
+        report.handoffContract = {
+          version: '1.0.0',
+          validation: expected && workspace.ok
+            ? validateHandoffBundle(workspace.workspace, { handoffDir: config.handoffDir, expected })
+            : null,
+        };
         report.externalCodex = {
           ...externalState,
           pendingEvents: config.externalBridge ? listPendingEvents(dshHome).length : 0,
@@ -213,6 +268,72 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
     };
     const offTool = tools.register(statusTool);
     if (typeof offTool === 'function') disposers.push(offTool);
+
+    const templateTool = {
+      name: 'quota_handoff_template',
+      description: 'Read-only template generator for the qualified new-window handoff contract v1.0.0. Call after a detected quota failure; fill all @@填写:...@@ placeholders with real project state, write PROGRESS.md + CONTINUE.md + MANIFEST.json, then call quota_handoff_validate. It never writes files or schedules anything.',
+      parameters: {
+        type: 'object',
+        properties: { incident_id: { type: 'string', description: 'Optional expected incident id; must match the current session incident.' } },
+      },
+      timeoutMs: 30000,
+      isConcurrencySafe: () => true,
+      output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }] },
+      execute: async (args, exec) => {
+        const state = stateFor(exec);
+        if (args?.incident_id && args.incident_id !== state.lastIncident?.incidentId) {
+          return { ok: false, primary_code: 'E_INCIDENT_MISMATCH', message: 'incident_id is not the current incident for this DSH session.' };
+        }
+        if (!state.lastIncident?.incidentId) {
+          return { ok: false, primary_code: 'E_NO_INCIDENT', message: 'No quota failure is recorded for this session. A template cannot invent the incident binding.' };
+        }
+        const workspace = await inspectWorkspace(exec, state);
+        if (!workspace.ok) return { ok: false, primary_code: 'E_WORKSPACE', message: workspace.code, workspace };
+        const template = buildHandoffTemplate({
+          workspace: workspace.workspace,
+          incidentId: state.lastIncident.incidentId,
+          failedAt: state.lastIncident.failedAt ?? state.lastIncident.at,
+          resetAt: state.lastIncident.resetAt ?? null,
+          generatedAt: new Date().toISOString(),
+        });
+        return {
+          ok: true,
+          contract: { schema: template.schema, version: template.version, doc: 'docs/HANDOFF-CONTRACT.md' },
+          paths: {
+            workspace: workspace.workspace,
+            progress: join(workspace.handoffDir, 'PROGRESS.md'),
+            continue: join(workspace.handoffDir, 'CONTINUE.md'),
+            manifest: join(workspace.handoffDir, 'MANIFEST.json'),
+          },
+          template,
+          instructions: 'Replace every @@填写:...@@ placeholder from current records, never invent evidence. The next_step.text must occur verbatim in both Markdown files. After final edits compute files.* bytes/sha256 for MANIFEST.json. Then call quota_handoff_validate. A missing or invalid file means NO qualified handoff.',
+        };
+      },
+    };
+    const offTemplate = tools.register(templateTool);
+    if (typeof offTemplate === 'function') disposers.push(offTemplate);
+
+    const validateTool = {
+      name: 'quota_handoff_validate',
+      description: 'Read and deterministically validate the three-file new-window handoff contract (PROGRESS.md, CONTINUE.md, MANIFEST.json) for this session current quota incident. Returns all E_ errors and fixes; read-only. It never writes files, arms a timer or starts Codex.',
+      parameters: { type: 'object', properties: {} },
+      timeoutMs: 30000,
+      isConcurrencySafe: () => true,
+      output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }] },
+      execute: async (_args, exec) => {
+        const { validation, workspace, expected } = await validateForExec(exec);
+        return {
+          ok: validation.ok,
+          contract: 'dsh.codex.quota-handoff@1.0.0',
+          incident_id: expected?.incidentId ?? null,
+          workspace: workspace.ok ? workspace.workspace : null,
+          validation,
+          guidance: validation.ok ? 'Qualified for manual delivery or automatic file gate (the auto gate revalidates before arming and at due time).' : 'Not qualified. Fix every listed error and re-run quota_handoff_validate with the validated incident; do not claim the handoff is ready.',
+        };
+      },
+    };
+    const offValidate = tools.register(validateTool);
+    if (typeof offValidate === 'function') disposers.push(offValidate);
 
     const setupTool = {
       name: 'quota_handoff_setup',

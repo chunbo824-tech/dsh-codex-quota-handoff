@@ -75,15 +75,15 @@ DSH session
 - 一次失败只自动尝试一次。网络/代理错误、额度未恢复或工作区检查失败会使状态进入 `failed` 并向卡片显示错误；不会自动循环。用户可关闭再打开开关显式重试。成功后开关保持自动模式，下一次新的额度失败重新计时。
 - 设计取舍：自动发送完全在本地进程定时器内，不向系统申请开机自启或外部守护进程，不持久化“自动授权”，避免重启后在没有用户在场时补发旧任务。自动指令使用用户已授权的 Codex 登录与同一代理连接；本插件不会改写代理设置。
 
-### 3.2 v1.3.0 双入口文件门控循环（当前行为，取代 §3.1）
+### 3.2 v1.4.0 双入口合同门控循环（取代 §3.1）
 
 - **入口 B（Codex 直接窗口）**：Codex `PostModelRequest` command hook 只接受 `status:"failed"` 且 error 含 usage limit/quota 的结构化事件。Hook 脚本只把 `session_id/turn_id/cwd/model/observed_at/reset_at/transcript_path` 写成 `$DSH_HOME/codex-quota-handoff/inbox/<id>.json`，不写 prompt/转写内容，不联网。DSH 的 `ExternalCodexBridge` 轮询该目录，每个事件只处理一次，失败移到 rejected；文件桥同时回传 Hook 安装/信任状态。
-- **DSH 唤醒写入**：文件桥事件经 workspace 安全校验（拒绝 DSH home、越界/白名单外），调用 Host `sessionController.create({cwd, sessionId})` 创建普通交接会话，再 `prompt({mode:"queue", content:[...]})`。该提示要求 DSH 读取 transcript 的真实证据并写/更新两份文件，不调用 `codex_ask`/`codex_poll`，不假装成功。新建的交接写入 session 与原始 DSH 会话分开。
+- **DSH 唤醒写入**：文件桥事件经 workspace 安全校验（拒绝 DSH home、越界/白名单外），调用 Host `sessionController.create({cwd, sessionId})` 创建普通交接会话，再 `prompt({mode:"queue", content:[...]})`。该提示要求 DSH 读取 transcript 的真实证据，调用 `quota_handoff_template` 写/更新合同三件套并通过 `quota_handoff_validate`；不调用 `codex_ask`/`codex_poll`，不假装成功。新建的交接写入 session 与原始 DSH 会话分开。
 - **首次部署授权**：`quota_handoff_setup` 支持 `status/install/remove`。`install` 无 `userApproved:true` 时只返回 `consentRequired:true, stopConversation:true` 与手动指引，不写磁盘；用户明确同意后复制 `hook/codex-hook.mjs` 到 `$DSH_HOME/codex-quota-handoff/` 并只合并自己的 `$CODEX_HOME/hooks.json` PostModelRequest handler（保留其他配置，备份原文件，幂等）。Codex 的 Hooks 界面审查/信任是独立步骤；DSH 只能在获授权时用电脑操作完成，拒绝则停止配置并只给指引。插件不能从磁盘确认 Codex 信任状态。
-- **文件门控**：自动模式失败只登记 `waiting_handoff`。Advisor 每2秒检查 `autoHandoffDir`（由 quota 配置同步，默认 `.codex-handoff`）下 `PROGRESS.md` 和 `CONTINUE.md`：失败后新写入（mtime 不早于 failed_at）、非空、常规文件、非符号链接、realpath 留在 workspace。旧的交接文件不通过。通过后才计算 due。
+- **合同门控**：自动模式失败只登记 `waiting_handoff`。Advisor 每2秒检查 `autoHandoffDir`（由 quota 配置同步，默认 `.codex-handoff`）下的三件套：`PROGRESS.md` + `CONTINUE.md` + `MANIFEST.json`。先检查文件存在/大小/新鲜度/路径安全，再由 `validateHandoffBundle()` 做硬规范校验（incident 身份、项目/阶段/任务、权威输入 sha256、证据/下一步、标题、占位符、跨文件一致、正文及清单哈希）。见 `docs/HANDOFF-CONTRACT.md`。通过才计算 due；仅两份非空旧文件、模板或内容空洞 → `waiting_handoff` + 主错误码且零定时器。
 - **reset 等待与新线程**：due 首选 `resetAt + 1分钟`，无 reset 才用失败后18,060,000ms。到点 Advisor 调 `sessionController.prompt` 唤醒原已授权 DSH 会话，让它 `codex_ask(new_thread:true)`（不显式传 cwd，使用该 DSH workspace）并给新线程附上 `CONTINUE.md` 指令；不直接发原线程。下一次额度失败仍走 DSH 监听，重新写文件后进入下一轮。正常完成清除待发计时；关闭/重载清空授权和计时；关闭再开可显式重试。
 - **外部事件与自动授权匹配**：开启自动模式时从 `agents.get(sessionKey).session.header.cwd` 记录 workspace；外部 Hook 失败可 `noteExternalQuotaFailure(workspace,...)` 给同 workspace 的已授权会话登记 `waiting_handoff`。当前已有 waiting_handoff/waiting/sending 的会话跳过重复 Hook（和 DSH 自身路径的同一失败去重）。授权在内存、按会话，不跨 DSH 重启。
-- **验证范围**：quota 层36项、Advisor层89项测试通过。活机上用合成 PostModelRequest 经实际安装的 hook 脚本→spool→文件桥→新 DSH 写入会话成功生成了两份真实文件；Codex UI 的信任审批与真实5h+新线程自动循环尚未实测（Codex UI 电脑授权超时）。
+- **当前验证范围**：quota v1.4.0 37项、Advisor v0.14.0 90项测试通过（含旧两文件/篡改哈希拒绝、合法合同通过、自动 gate 的拒绝与放行）。v1.3 已完成活机 Hook 信任和合成事件写入；未做真实5h+新线程自动循环，且合同 validator 只能证明结构/引用/完整性，不能证明正文语义真实。
 
 ## 4. 额度失败的识别
 
