@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1 — 2026-12-23
+
+- **External bridge ordering fix.** Register the new writer session's quota incident before calling `sessionController.prompt` (the DSH host can start processing the queued message before the admission promise resolves). This makes the writer's first `quota_handoff_template` / `quota_handoff_validate` call see the current incident instead of `E_NO_INCIDENT`. If prompt admission fails, the writer incident binding is removed and marked failed.
+- New regressions call the template synchronously inside `prompt()` and verify failure cleanup. Re-ran the reporter's isolated tests: plugin chain passes with `OBSERVED template during prompt admission: ready`; real DSH 0.3.0-rc.4 host passes with `templateOk:true`, one queued message, three handoff files and no outbound attempts.
+
 ## 1.5.0 — security hardening from independent review (not yet re-reviewed)
 
 - **Hook mutations require a user-set config gate.** `allowHookSetup` defaults to `false`; the model-supplied `userApproved` argument alone can no longer install/remove hooks. Hook merging now strips only our own handlers and preserves other handlers, matcher metadata and groups; non-array/unrecognized structures are rejected. Backups and temp files use exclusive unique names.

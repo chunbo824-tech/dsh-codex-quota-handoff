@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { apply } from '../index.js';
+import { processHookInput } from '../hook/codex-hook.mjs';
 
 const dirs = [];
 function tempDir() {
@@ -14,7 +15,7 @@ function tempDir() {
 }
 test.after(() => { for (const dir of dirs.reverse()) rmSync(dir, { recursive: true, force: true }); });
 
-function setup({ root, ensure = async () => root, config = {} } = {}) {
+function setup({ root, ensure = async () => root, config = {}, sessionController = undefined } = {}) {
   const post = [];
   const disposeCallbacks = [];
   const registered = new Map();
@@ -24,6 +25,7 @@ function setup({ root, ensure = async () => root, config = {} } = {}) {
     get(service) {
       if (service === 'workingDirectory') return { ensure: async (agent, signal) => { calls.push({ agent, signal }); return ensure(agent, signal); } };
       if (service === 'tools') return { register(def) { registered.set(def.name, def); return () => registered.delete(def.name); } };
+      if (service === 'sessionController') return sessionController;
       return undefined;
     },
     on(name, fn) {
@@ -286,6 +288,77 @@ test('hook setup refuses to write without explicit user approval and returns a m
   const after = await setupTool.execute({ action: 'status' }, execFor(project));
   assert.equal(after.codexHook.installed, before.codexHook.installed, 'no hook was installed without consent');
   h.dispose();
+});
+
+test('external bridge registers the writer incident before prompt so its first template call succeeds', async () => {
+  const { project } = context();
+  const dshHome = tempDir();
+  const oldHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = dshHome;
+  let h;
+  let templateResult = null;
+  const sessionController = {
+    create: async (request) => ({ sessionId: request.sessionId }),
+    prompt: async (request) => {
+      // This runs synchronously from sessionController.prompt, before it
+      // resolves. The writer must already see its incident here.
+      templateResult = await h.registered.get('quota_handoff_template').execute({}, { agent: { id: request.sessionId } });
+      return { accepted: true };
+    },
+  };
+  try {
+    h = setup({ root: project, config: { externalBridge: true, workspaceRoots: [project] }, sessionController });
+    const path = processHookInput({
+      hook_event_name: 'PostModelRequest', status: 'failed', session_id: 'ext-thread', turn_id: 'ext-turn',
+      cwd: project, error: "You've hit your usage limit.",
+    }, { dshHome });
+    assert.ok(path, 'fixture hook event was spooled');
+    const event = JSON.parse(readFileSync(path, 'utf8'));
+    const deadline = Date.now() + 5000;
+    while (!templateResult && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(templateResult, 'the bridge should consume the event and call prompt');
+    assert.equal(templateResult.ok, true, JSON.stringify(templateResult));
+    assert.equal(templateResult.template.manifest.incident.id, event.id);
+    assert.equal(templateResult.template.manifest.incident.failed_at, event.observed_at);
+  } finally {
+    h?.dispose();
+    if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
+  }
+});
+
+test('external bridge removes the writer incident when prompt admission fails', async () => {
+  const { project } = context();
+  const dshHome = tempDir();
+  const oldHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = dshHome;
+  let h;
+  let writerId = null;
+  const sessionController = {
+    create: async (request) => { writerId = request.sessionId; return { sessionId: request.sessionId }; },
+    prompt: async () => { throw new Error('admission failed'); },
+  };
+  try {
+    h = setup({ root: project, config: { externalBridge: true, workspaceRoots: [project] }, sessionController });
+    const path = processHookInput({
+      hook_event_name: 'PostModelRequest', status: 'failed', session_id: 'ext-thread-2', turn_id: 'ext-turn-2',
+      cwd: project, error: "You've hit your usage limit.",
+    }, { dshHome });
+    assert.ok(path);
+    const event = JSON.parse(readFileSync(path, 'utf8'));
+    const deadline = Date.now() + 5000;
+    while (!writerId && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(writerId, 'prompt was attempted');
+    // Let the bridge finish its rejection/quarantine path.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(event.id.length, 24);
+    const state = h.registered.get('quota_handoff_template').execute({}, { agent: { id: writerId } });
+    const result = await state;
+    assert.equal(result.ok, false);
+    assert.equal(result.primary_code, 'E_NO_INCIDENT', 'failed prompt must not leave consumable incident binding');
+  } finally {
+    h?.dispose();
+    if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
+  }
 });
 
 test('diagnostic state is scoped to the calling session, not shared across agents', async () => {

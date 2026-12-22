@@ -31,20 +31,43 @@ test('an external Codex event wakes a fresh DSH handoff-writer session in the sa
       prompt: async (request, signal) => { calls.push(['prompt', request, signal?.aborted]); return { accepted: true }; },
     } : undefined; } };
     const config = { handoffDir: '.codex-handoff', workspaceRoots: [] };
-    const result = await dispatchExternalQuotaEvent({ ...event, cwd: f.workspace }, { ctx, config, dshHome: f.dshHome });
+    const result = await dispatchExternalQuotaEvent({ ...event, cwd: f.workspace }, {
+      ctx, config, dshHome: f.dshHome,
+      onWriterReady: (writer) => { calls.push(['ready', writer.sessionId]); },
+    });
     assert.equal(calls[0][0], 'create');
     assert.equal(calls[0][1].cwd, f.workspace);
     assert.match(calls[0][1].sessionId, /^session-/);
-    assert.equal(calls[1][0], 'prompt');
-    assert.equal(calls[1][1].sessionId, result.sessionId);
-    assert.equal(calls[1][1].mode, 'queue');
-    assert.equal(calls[1][1].content[0].type, 'text');
-    assert.match(calls[1][1].content[0].text, /Codex quota-handoff → DSH bridge/);
-    assert.match(calls[1][1].content[0].text, /progress_path/);
-    assert.match(calls[1][1].content[0].text, /continue_path/);
-    assert.match(calls[1][1].content[0].text, /Do not call codex_ask/);
-    assert.equal(calls[1][2], false);
+    assert.equal(calls[1][0], 'ready');
+    assert.equal(calls[1][1], result.sessionId, 'incident is registered before the prompt is queued');
+    assert.equal(calls[2][0], 'prompt');
+    assert.equal(calls[2][1].sessionId, result.sessionId);
+    assert.equal(calls[2][1].mode, 'queue');
+    assert.equal(calls[2][1].content[0].type, 'text');
+    assert.match(calls[2][1].content[0].text, /Codex quota-handoff → DSH bridge/);
+    assert.match(calls[2][1].content[0].text, /progress_path/);
+    assert.match(calls[2][1].content[0].text, /continue_path/);
+    assert.match(calls[2][1].content[0].text, /Do not call codex_ask/);
+    assert.equal(calls[2][2], false);
     assert.ok(result.workspace.endsWith('project'));
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test('a prompt admission failure invokes writer rollback without leaving a ready writer record', async () => {
+  const f = fixture();
+  try {
+    const calls = [];
+    const ctx = { get(name) { return name === 'sessionController' ? {
+      create: async (request) => ({ sessionId: request.sessionId }),
+      prompt: async () => { calls.push('prompt'); throw new Error('admission failed'); },
+    } : undefined; } };
+    const config = { handoffDir: '.codex-handoff', workspaceRoots: [] };
+    await assert.rejects(dispatchExternalQuotaEvent({ ...event, cwd: f.workspace }, {
+      ctx, config, dshHome: f.dshHome,
+      onWriterReady: () => calls.push('ready'),
+      onWriterFailed: (_writer, _event, error) => calls.push(`failed:${error.message}`),
+    }), /admission failed/);
+    assert.deepEqual(calls, ['ready', 'prompt', 'failed:admission failed']);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 

@@ -191,7 +191,31 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
       dshHome,
       onEvent: async (event) => {
         try {
-          const writer = await dispatchExternalQuotaEvent(event, { ctx, config, dshHome });
+          const writer = await dispatchExternalQuotaEvent(event, {
+            ctx, config, dshHome,
+            onWriterReady: (writer) => {
+              // Bind before queueing: the DSH agent may call the template tool
+              // before sessionController.prompt() resolves.
+              const writerState = stateFor({ agent: { id: writer.sessionId } });
+              writerState.lastIncident = {
+                at: new Date().toISOString(),
+                incidentId: event.id,
+                failedAt: event.observed_at,
+                resetAt: event.reset_at ?? null,
+                threadId: event.thread_id ?? null,
+                turnId: event.turn_id ?? null,
+                tool: 'codex_hook',
+                code: QUOTA_CODE,
+                workspaceOk: true,
+                workspaceCode: 'OK',
+              };
+            },
+            onWriterFailed: (writer) => {
+              const writerState = stateFor({ agent: { id: writer.sessionId } });
+              if (writerState.lastIncident?.incidentId === event.id) writerState.lastIncident = null;
+              writerState.lastError = 'external handoff writer prompt was not accepted';
+            },
+          });
           const at = new Date().toISOString();
           externalState.handled += 1;
           externalState.lastEventAt = at;
@@ -199,19 +223,6 @@ function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
           externalState.lastWriterSessionId = writer.sessionId;
           externalState.lastWriterWorkspace = writer.workspace;
           externalState.lastError = null;
-          const writerState = stateFor({ agent: { id: writer.sessionId } });
-          writerState.lastIncident = {
-            at,
-            incidentId: event.id,
-            failedAt: event.observed_at,
-            resetAt: event.reset_at ?? null,
-            threadId: event.thread_id ?? null,
-            turnId: event.turn_id ?? null,
-            tool: 'codex_hook',
-            code: QUOTA_CODE,
-            workspaceOk: true,
-            workspaceCode: 'OK',
-          };
           const advisor = getAdvisor();
           if (advisor && typeof advisor.noteExternalQuotaFailure === 'function') {
             advisor.noteExternalQuotaFailure({

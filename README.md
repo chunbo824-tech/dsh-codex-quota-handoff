@@ -2,13 +2,13 @@
 
 **给 Codex 的 5 小时额度做断点交接，并在你授权后循环续跑。**
 
-**v1.5.0 支持双入口**：一是 DSH 通过内置 Advisor 的 `codex_ask` / `codex_poll` 调用 Codex；二是用户直接在 Codex Desktop 窗口里开始任务，由 **Codex PostModelRequest Hook → 本机文件 spool → DSH** 带回额度失败。DSH 随后读取 Codex 转录、写 `PROGRESS.md`、`CONTINUE.md` 和 `MANIFEST.json`，并通过硬合同校验。默认手动：由用户检查后亲手交给**同工作区的新 Codex 线程/窗口**。在 **Codex Advisor 卡片下端的开关**显式授权后，自动模式必须等三件套通过合同 v1.0.0，才等 `resetAt + 1 分钟`（没有 reset 时间时回退到失败后 5 小时 01 分钟）；到点唤醒已授权的 DSH 会话，由它调用 `codex_ask(new_thread:true)` 启动**新线程**，不使用原额度耗尽线程。下一次额度失败时重复同一循环。
+**v1.5.1 支持双入口**：一是 DSH 通过内置 Advisor 的 `codex_ask` / `codex_poll` 调用 Codex；二是用户直接在 Codex Desktop 窗口里开始任务，由 **Codex PostModelRequest Hook → 本机文件 spool → DSH** 带回额度失败。DSH 随后读取 Codex 转录、写 `PROGRESS.md`、`CONTINUE.md` 和 `MANIFEST.json`，并通过硬合同校验。默认手动：由用户检查后亲手交给**同工作区的新 Codex 线程/窗口**。在 **Codex Advisor 卡片下端的开关**显式授权后，自动模式必须等三件套通过合同 v1.0.0，才等 `resetAt + 1 分钟`（没有 reset 时间时回退到失败后 5 小时 01 分钟）；到点唤醒已授权的 DSH 会话，由它调用 `codex_ask(new_thread:true)` 启动**新线程**，不使用原额度耗尽线程。下一次额度失败时重复同一循环。
 
 **下载包直接包含**我们维护的 `chunbo824-tech/dsh-codex-advisor` fork v0.15.0（工具、侧栏卡片、Codex 轨迹、交接文件门控和新线程自动续跑），不需要另装 Advisor。quota 监听层与 Codex 文件桥都是本地的：不接账号、不绕过限额。内置 Advisor 使用你已有的 Codex 登录走官方 app-server；不会切换代理。直接 Codex 入口不发送完整聊天或提示词给 DSH 桥，只发 session/turn/cwd/resetAt 等元数据和转录路径。
 
-**v1.5.0 的新窗口交接硬规范**（详见 [HANDOFF-CONTRACT.md](docs/HANDOFF-CONTRACT.md)）：`PROGRESS.md` + `CONTINUE.md` + `MANIFEST.json` 三件套。文件必须有同一个 incident 身份、项目目标/约束、真实权威输入的 SHA-256、阶段、完整任务状态桶、已验证证据/未验证项、下一步和两份正文的字节数与 SHA-256；必须有七个固定 PROGRESS 标题和五个固定 CONTINUE 标题；占位符、旧文件（mtime 不新于失败时刻）、伪哈希、缺字段、文件间不一致全部拒绝。新增 `quota_handoff_template` 和 `quota_handoff_validate` 工具，手动提醒与外部 Hook 的 DSH 写入提示都要求生成三件套并通过校验。Advisor 自动模式在 `checkAutoHandoffs` 与到点唤醒前都调用同一 validator；仅存在非空文件不再足以建立等待或发送。该门控是**内容/结构与完整性硬校验**，仍不能单独证明文字真实，未知必须如实标为未验证。
+**v1.5.1 的新窗口交接硬规范**（详见 [HANDOFF-CONTRACT.md](docs/HANDOFF-CONTRACT.md)）：`PROGRESS.md` + `CONTINUE.md` + `MANIFEST.json` 三件套。文件必须有同一个 incident 身份、项目目标/约束、真实权威输入的 SHA-256、阶段、完整任务状态桶、已验证证据/未验证项、下一步和两份正文的字节数与 SHA-256；必须有七个固定 PROGRESS 标题和五个固定 CONTINUE 标题；占位符、旧文件（mtime 不新于失败时刻）、伪哈希、缺字段、文件间不一致全部拒绝。新增 `quota_handoff_template` 和 `quota_handoff_validate` 工具，手动提醒与外部 Hook 的 DSH 写入提示都要求生成三件套并通过校验。Advisor 自动模式在 `checkAutoHandoffs` 与到点唤醒前都调用同一 validator；仅存在非空文件不再足以建立等待或发送。该门控是**内容/结构与完整性硬校验**，仍不能单独证明文字真实，未知必须如实标为未验证。
 
-> **v1.5.0 安全边界。** 外部 Codex Hook 文件桥**默认关闭**；显式配置 `externalBridge:true` 时必须同时提供非空的 `workspaceRoots` 允许目录。自动改写 `$CODEX_HOME/hooks.json` 也默认禁用，只有用户在 DSH 配置界面显式设置 `allowHookSetup:true` 后，或按 `manualCodexHookGuide()` 手动配置，才能安装/移除；模型自行传 `userApproved:true` 不构成授权。Codex 自身的 Hooks 审查/信任仍是独立安全步骤。活动 DSH HTTP 路由依赖 `connection.admit` 的所有者身份验证，缺失连接层时拒绝。Hook 只能标记为已安装，信任状态由 Codex 界面确认。v1.4.0 的旧 npm 包未重写，按修复前产物对待。
+> **v1.5.1 安全边界。** 外部 Codex Hook 文件桥**默认关闭**；显式配置 `externalBridge:true` 时必须同时提供非空的 `workspaceRoots` 允许目录。自动改写 `$CODEX_HOME/hooks.json` 也默认禁用，只有用户在 DSH 配置界面显式设置 `allowHookSetup:true` 后，或按 `manualCodexHookGuide()` 手动配置，才能安装/移除；模型自行传 `userApproved:true` 不构成授权。Codex 自身的 Hooks 审查/信任仍是独立安全步骤。活动 DSH HTTP 路由依赖 `connection.admit` 的所有者身份验证，缺失连接层时拒绝。Hook 只能标记为已安装，信任状态由 Codex 界面确认。v1.4.0 的旧 npm 包未重写，按修复前产物对待。
 
 ---
 
@@ -54,24 +54,24 @@ quota 监听层和文件桥本身不改写 Codex 线程；它们只在现有 DSH
 
 ## 下载包里的 Advisor：来自哪个仓库？
 
-**v1.5.0 的 quota 下载包直接包含 `chunbo824-tech/dsh-codex-advisor` fork v0.15.0 的运行时**，不是另装一个依赖，也不是原作者的公开版本。源头提交为 [`9b800f6`](https://github.com/chunbo824-tech/dsh-codex-advisor/commit/9b800f6b54ffb9e148c3bb0271435199c5837214)。包内 `vendor/dsh-codex-advisor/` 保存该 fork 的 Host 实现；根目录 `client.js` 是同一版本的界面代码，只把 DSH Client 模块 id 改为 `dsh-codex-quota-handoff`（DSH 要求注册 id 等于所属包名）。来源与同步方式见 [vendor 说明](vendor/dsh-codex-advisor/PROVENANCE.md)。
+**v1.5.1 的 quota 下载包直接包含 `chunbo824-tech/dsh-codex-advisor` fork v0.15.0 的运行时**，不是另装一个依赖，也不是原作者的公开版本。源头提交为 [`9b800f6`](https://github.com/chunbo824-tech/dsh-codex-advisor/commit/9b800f6b54ffb9e148c3bb0271435199c5837214)。包内 `vendor/dsh-codex-advisor/` 保存该 fork 的 Host 实现；根目录 `client.js` 是同一版本的界面代码，只把 DSH Client 模块 id 改为 `dsh-codex-quota-handoff`（DSH 要求注册 id 等于所属包名）。来源与同步方式见 [vendor 说明](vendor/dsh-codex-advisor/PROVENANCE.md)。
 
 | 仓库 / 版本 | 与下载包的关系 |
 |---|---|
 | **原作者上游** [Awenforever/dsh-codex-advisor](https://github.com/Awenforever/dsh-codex-advisor)，公开 tag `v0.11.17`（`b67fa1a`）与 main `4a46f0a` | **不在包内**。它没有 per-call `cwd`、`allowedCwdRoots`，也没有自动续跑开关；这里提到它只为说明作者归属和 fork 的来源。 |
-| **我们维护并打包的 fork** [chunbo824-tech/dsh-codex-advisor](https://github.com/chunbo824-tech/dsh-codex-advisor)，v0.15.0 / `9b800f6` | **就是 v1.5.0 包内的 Advisor**：保留上游全部功能，增加 per-call `cwd`、`allowedCwdRoots`、`new_thread` 换目录约束、模型回退，以及卡片下端的自动模式开关。设计见 [fork 补丁说明](https://github.com/chunbo824-tech/dsh-codex-advisor/blob/main/docs/LOCAL-PATCHES.md)。 |
+| **我们维护并打包的 fork** [chunbo824-tech/dsh-codex-advisor](https://github.com/chunbo824-tech/dsh-codex-advisor)，v0.15.0 / `9b800f6` | **就是 v1.5.1 包内的 Advisor**：保留上游全部功能，增加 per-call `cwd`、`allowedCwdRoots`、`new_thread` 换目录约束、模型回退，以及卡片下端的自动模式开关。设计见 [fork 补丁说明](https://github.com/chunbo824-tech/dsh-codex-advisor/blob/main/docs/LOCAL-PATCHES.md)。 |
 | **本插件仓库** [chunbo824-tech/dsh-codex-quota-handoff](https://github.com/chunbo824-tech/dsh-codex-quota-handoff) | 拥有并分发这个**合一包**：quota 提醒器 + 上述 fork 的副本。不是前两个 Advisor 仓库的官方发布。 |
 
-因此，本仓库 v1.5.0 的工作区安全说明只针对**包内的 fork v0.15.0**；不要把它套到另装的上游 v0.11.17 上。若你以前单独装过 `dsh-codex-advisor`（或 quota v1.1.0），请先禁用旧的 `dsh-codex-advisor`，再启用这个合一包，避免重复注册 `codex_*` 工具与卡片。
+因此，本仓库 v1.5.1 的工作区安全说明只针对**包内的 fork v0.15.0**；不要把它套到另装的上游 v0.11.17 上。若你以前单独装过 `dsh-codex-advisor`（或 quota v1.1.0），请先禁用旧的 `dsh-codex-advisor`，再启用这个合一包，避免重复注册 `codex_*` 工具与卡片。
 
 ## 安装
 
-**要求**：DSH Desktop 0.3.0-rc.4（本版本验证）、Node.js 22+。v1.5.0 包已内置 Advisor 工具、Host、Client 与自动续跑实现，**不需要另外安装 `dsh-codex-advisor`**，除 Node 内置模块外没有第三方运行时依赖。包内的 per-call `cwd` / `allowedCwdRoots` 方案适用于 v0.15.0 fork。
+**要求**：DSH Desktop 0.3.0-rc.4（本版本验证）、Node.js 22+。v1.5.1 包已内置 Advisor 工具、Host、Client 与自动续跑实现，**不需要另外安装 `dsh-codex-advisor`**，除 Node 内置模块外没有第三方运行时依赖。包内的 per-call `cwd` / `allowedCwdRoots` 方案适用于 v0.15.0 fork。
 
 1. 把仓库克隆到任意本地目录（或下载 GitHub Release 里的源码压缩包并解压）。
 2. **如曾单独装过 `dsh-codex-advisor`，先在插件管理里禁用/移除它。** 否则合一包和旧 Advisor 会同时注册 `codex_*` 工具和 UI。
 3. 打开 DSH Desktop 的 **插件（Plugins）→ 添加插件（Add plugin）**，选择这个目录（`package.json` 所在目录），并保持 **Codex quota handoff / Codex 额度断点交接**启用。
-4. 打开一个新 DSH 会话，应看到内置的 **Codex Advisor** 卡片/工具；对 DSH 说：“调用 `quota_handoff_status` 看一下。” 当前版本应为 `1.5.0`。如果工具或卡片还没出现，重启 DSH 后再试。
+4. 打开一个新 DSH 会话，应看到内置的 **Codex Advisor** 卡片/工具；对 DSH 说：“调用 `quota_handoff_status` 看一下。” 当前版本应为 `1.5.1`。如果工具或卡片还没出现，重启 DSH 后再试。
 5. **首次配置 Codex Hook（人工授权）：** 让 DSH 调用 `quota_handoff_setup`（`action: "status"`）。自动改写 Hook 默认禁用；如要用工具安装，必须由你在 DSH 配置界面把该插件的 `allowHookSetup` 设为 `true`（并在对话中明确同意 `userApproved:true`）。模型自行传 `userApproved` 不算授权。工具只按 handler 删除自己的命令，保留同组其他 handler。Codex 自身的 Hook 信任仍需在 Hooks 界面确认；也可按 `manualCodexHookGuide()` 手动配置。拒绝时不安装、不启动自动模式。
 
 你也可以用 DSH 的插件管理接口安装本地 bundle；无需编辑全局 `cordis.patch.yml`。
@@ -222,11 +222,11 @@ Do not assume anything marked UNKNOWN is true.
 
 - 编写和测试针对 DSH `0.3.0-rc.4` Host 契约；`engines.dsh` 写为 `^0.3.0-rc.4`，Node 22+。
 - 本地安装验证：`plugin_manager` 返回 `application: applied` 后，实际 `quota_handoff_status` 能通过 DSH `workingDirectory` 服务返回正确项目路径和两个交接路径，`automaticSend: false`。
-- 结果格式兼容：`codex_ask` / `codex_poll` 的 `CODEX_QUOTA_EXCEEDED` 结构来自 `dsh-codex-advisor`。**v1.5.0 包直接内置了 fork v0.15.0 的 Host/Client 实现**（见 [vendor 说明](vendor/dsh-codex-advisor/PROVENANCE.md)）；同时检查了上游 v0.11.17 源码持有相同的基本失败结构，但上游没有 fork 的 `cwd` 与自动续跑功能。
+- 结果格式兼容：`codex_ask` / `codex_poll` 的 `CODEX_QUOTA_EXCEEDED` 结构来自 `dsh-codex-advisor`。**v1.5.1 包直接内置了 fork v0.15.0 的 Host/Client 实现**（见 [vendor 说明](vendor/dsh-codex-advisor/PROVENANCE.md)）；同时检查了上游 v0.11.17 源码持有相同的基本失败结构，但上游没有 fork 的 `cwd` 与自动续跑功能。
 - **只对经由这个 DSH Host 的 `codex_ask` / `codex_poll` 可见的失败触发。** 直接另开 Codex Desktop 用的会话、或 DSH Host 在工具结果返回前已崩溃，本插件不会知道。
 - 它是在同一结果后面追加文字的提醒，不是硬性权限拦截；DSH 是否完全照做仍需用户看文件。quota 监听层不会自动处理新账户、新限额或重置后的续跑；可选的自动续跑由内置 Advisor 在用户显式打开开关后只发一次（见上文边界）。
 - 不保证上游或 fork 未来版本的错误码/结果字段永远不变；升级 `dsh-codex-advisor` 后应跑测试并观察 `quota_handoff_status`。本版特别修正了“延迟轮询先 idle、only last_failure 保留额度错误”的关联：使用本会话看到过 running 回合的内存记录（一次有效，绝不把历史失败当新中断，也不是跨重启持久化）。
-- 本仓库的 `npm test` 用 Node 内置测试框架和临时假目录验证，不触网、不调用 Codex、不测量/消耗 Codex 额度；内置 Advisor 的自动续跑测试也不调用真实 Codex。发布前完整测试与 `npm pack` 结果记录在 release notes 中。v1.5.0 发布验证**没有调用真实 Codex 触发额度耗尽或等待 5 小时**（验证环境为防网络/IP风险关闭了 Codex）；真实额度失败/恢复的端到端路径未验证。
+- 本仓库的 `npm test` 用 Node 内置测试框架和临时假目录验证，不触网、不调用 Codex、不测量/消耗 Codex 额度；内置 Advisor 的自动续跑测试也不调用真实 Codex。发布前完整测试与 `npm pack` 结果记录在 release notes 中。v1.5.1 发布验证**没有调用真实 Codex 触发额度耗尽或等待 5 小时**（验证环境为防网络/IP风险关闭了 Codex）；真实额度失败/恢复的端到端路径未验证。
 
 详细设计、威胁模型与本次验证记录：[docs/DESIGN.md](docs/DESIGN.md)、[docs/VERIFICATION.md](docs/VERIFICATION.md)。
 
