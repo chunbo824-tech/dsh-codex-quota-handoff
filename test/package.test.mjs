@@ -20,7 +20,7 @@ function filesUnder(dir) {
 
 test('manifest is an MIT, host-only DSH bundle with all declared files present', () => {
   assert.equal(pkg.name, 'dsh-codex-quota-handoff');
-  assert.equal(pkg.version, '1.0.1');
+  assert.equal(pkg.version, '1.1.0');
   assert.equal(pkg.license, 'MIT');
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');

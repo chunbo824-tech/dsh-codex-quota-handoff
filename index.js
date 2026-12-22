@@ -2,9 +2,10 @@
  * dsh-codex-quota-handoff — a passive DSH Host listener.
  *
  * It observes completed tool calls in real time. When dsh-codex-advisor reports
- * CODEX_QUOTA_EXCEEDED, it appends a manual-handoff reminder to that same tool
- * result. It never starts a model, calls Codex, talks to the network, or sends
- * the continuation instruction. The user remains the courier.
+ * CODEX_QUOTA_EXCEEDED (directly, or in a correlated late-idle poll), it
+ * appends a manual-handoff reminder to that same tool result. It never starts
+ * a model, calls Codex, talks to the network, or sends the continuation
+ * instruction. The user remains the courier.
  */
 import {
   buildReminder,
@@ -14,6 +15,7 @@ import {
   QUOTA_CODE,
   resolveConfig,
   statusReport,
+  trackPendingTurns,
 } from './lib/core.js';
 
 export const name = 'codex-quota-handoff';
@@ -23,7 +25,18 @@ export function apply(ctx, rawConfig = {}) {
   const config = resolveConfig(rawConfig);
   if (!config.enabled) return undefined;
 
-  const state = { lastIncident: null, lastError: null };
+  // Diagnostics and running-turn correlation are local to one DSH session.
+  // They are never shared across agents and never written to disk.
+  const sessions = new Map();
+  const stateFor = (exec) => {
+    const key = exec?.agent?.id ?? '<no-agent>';
+    let state = sessions.get(key);
+    if (!state) {
+      state = { lastIncident: null, lastError: null, pending: new Map() };
+      sessions.set(key, state);
+    }
+    return state;
+  };
   const get = (service) => {
     try {
       return typeof ctx.get === 'function' ? ctx.get(service) : ctx[service];
@@ -33,7 +46,7 @@ export function apply(ctx, rawConfig = {}) {
   };
   const dshHome = defaultDshHome(process.env);
 
-  async function inspectWorkspace(exec) {
+  async function inspectWorkspace(exec, session) {
     const directories = get('workingDirectory');
     if (!directories || typeof directories.ensure !== 'function' || !exec?.agent) {
       return classifyWorkspace({ handoffDir: config.handoffDir, dshHome, workspaceRoots: config.workspaceRoots });
@@ -42,7 +55,7 @@ export function apply(ctx, rawConfig = {}) {
     try {
       root = await directories.ensure(exec.agent, exec.signal);
     } catch (error) {
-      state.lastError = `workingDirectory.ensure: ${error?.message ?? String(error)}`;
+      session.lastError = `workingDirectory.ensure: ${error?.message ?? String(error)}`;
       return classifyWorkspace({ handoffDir: config.handoffDir, dshHome, workspaceRoots: config.workspaceRoots });
     }
     return classifyWorkspace({
@@ -55,13 +68,47 @@ export function apply(ctx, rawConfig = {}) {
 
   async function afterTool(exec, result, next) {
     const decision = await next();
+    let session;
     try {
       if (!decision || decision.kind !== 'accept') return decision;
-      const hit = detectQuotaFailure(exec, result);
-      if (!hit) return decision;
+      if (!exec || !['codex_ask', 'codex_poll'].includes(exec.name)) return decision;
+      session = stateFor(exec);
 
-      const workspace = await inspectWorkspace(exec);
-      state.lastIncident = {
+      const hit = detectQuotaFailure(exec, result, { pending: session.pending });
+      if (!hit) {
+        trackPendingTurns(exec, result, session.pending);
+        return decision;
+      }
+
+      const workspace = await inspectWorkspace(exec, session);
+      const reminder = buildReminder(hit, workspace);
+
+      // PostToolDecision cannot contain both value and content. A rare
+      // third-party value rewrite therefore keeps its decision; we never
+      // corrupt a tool result just to force a reminder into it.
+      if (Object.prototype.hasOwnProperty.call(decision, 'value')) {
+        session.lastError = 'another post-execute listener replaced the result value; reminder not appended';
+        session.pending.clear();
+        return decision;
+      }
+      const original = Array.isArray(decision.content) ? decision.content : result?.content;
+      if (!Array.isArray(original)) {
+        session.lastError = 'tool result has no text content array; reminder not appended';
+        session.pending.clear();
+        return decision;
+      }
+      const updated = {
+        ...decision,
+        content: [...original, { type: 'text', text: reminder }],
+      };
+
+      // Update diagnostic state only after the reminder really is part of the
+      // returned decision. This state proves recognition for THIS session,
+      // not that DSH wrote either handoff file.
+      session.pending.clear();
+      trackPendingTurns(exec, result, session.pending);
+      if (workspace.ok) session.lastError = null;
+      session.lastIncident = {
         at: new Date().toISOString(),
         tool: hit.tool,
         code: hit.code,
@@ -71,23 +118,10 @@ export function apply(ctx, rawConfig = {}) {
         workspaceOk: workspace.ok,
         workspaceCode: workspace.code,
       };
-
-      // PostToolDecision cannot contain both value and content. A rare
-      // third-party value rewrite therefore keeps its decision; we never
-      // corrupt a tool result just to force a reminder into it.
-      if (Object.prototype.hasOwnProperty.call(decision, 'value')) {
-        state.lastError = 'another post-execute listener replaced the result value; reminder not appended';
-        return decision;
-      }
-      const original = Array.isArray(decision.content) ? decision.content : result?.content;
-      if (!Array.isArray(original)) return decision;
-      return {
-        ...decision,
-        content: [...original, { type: 'text', text: buildReminder(hit, workspace) }],
-      };
+      return updated;
     } catch (error) {
       // Observation must never break the tool result or the DSH turn.
-      state.lastError = `${error?.name ?? 'Error'}: ${error?.message ?? String(error)}`;
+      if (session) session.lastError = `${error?.name ?? 'Error'}: ${error?.message ?? String(error)}`;
       return decision;
     }
   }
@@ -103,7 +137,7 @@ export function apply(ctx, rawConfig = {}) {
   if (tools && typeof tools.register === 'function') {
     const statusTool = {
       name: 'quota_handoff_status',
-      description: 'Read-only diagnostic for dsh-codex-quota-handoff: whether the listener is enabled, the DSH-resolved workspace and safety status, the expected handoff paths, and the last detected quota failure. It does not contact Codex or write files.',
+      description: 'Read-only diagnostic for dsh-codex-quota-handoff: whether the listener is enabled, the DSH-resolved workspace and safety status, the expected handoff paths, and the last detected quota failure for this DSH session. It does not contact Codex or write files.',
       parameters: { type: 'object', properties: {} },
       timeoutMs: 30000,
       isConcurrencySafe: () => true,
@@ -111,13 +145,17 @@ export function apply(ctx, rawConfig = {}) {
         schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
       },
-      execute: async (_args, exec) => statusReport({ config, state, workspace: await inspectWorkspace(exec) }),
+      execute: async (_args, exec) => {
+        const state = stateFor(exec);
+        return statusReport({ config, state, workspace: await inspectWorkspace(exec, state) });
+      },
     };
     const offTool = tools.register(statusTool);
     if (typeof offTool === 'function') disposers.push(offTool);
   }
 
   const dispose = () => {
+    sessions.clear();
     for (const off of disposers.splice(0).reverse()) {
       try {
         off?.();

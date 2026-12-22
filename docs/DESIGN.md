@@ -58,7 +58,7 @@ DSH session
 状态只存在两个地方：
 
 - DSH 的会话日志自然包含追加了提醒的工具结果；它可被会话恢复、审计和展示。
-- 插件进程内只留很小的 `lastIncident` 元数据供只读诊断 `quota_handoff_status` 使用（工具名、错误码、重置时间、线程/轮次 ID、工作区安全检查码）。插件**不写自己的状态文件**，重启即清空该诊断缓存；不重新注入旧提醒。
+- 插件进程内**按 DSH 会话隔离**地只留很小的 `lastIncident` 元数据供只读诊断 `quota_handoff_status` 使用（工具名、错误码、重置时间、线程/轮次 ID、工作区安全检查码）。它只在提醒真正追加进工具结果后才更新；只证明本会话识别到并追加了提醒，不证明 DSH 已写文件。另有一个仅供延迟轮询关联的内存 `pending` 回合记录（不是诊断结论）。插件**不写自己的状态文件**，重启即清空这两份内存状态；不重新注入旧提醒。
 
 ## 4. 额度失败的识别
 
@@ -68,6 +68,8 @@ DSH session
 |---|---|
 | `result.value.code === "CODEX_QUOTA_EXCEEDED"` 且工具是 `codex_ask` / `codex_poll` | 是 |
 | `result.value.status === "failed"` 且 `last_failure.code` 是该值 | 是（兼容旧呈现） |
+| `codex_poll` 返回 `status: "idle"` 且 `last_failure.code` 是该值，并匹配本会话此前看到的 `running` 回合（同一 turn，可关联到 thread） | 是，一次有效 |
+| `status: "idle"` 的历史额度错误，但没有对应的待取回回合（或重复 poll） | 否，避免把旧失败当新中断 |
 | `result.isError` 的 `error.info.code` 是该值，或错误信息含该精确代码 | 是（兼容旧呈现） |
 | 显示文本恰好是 `status: failed (CODEX_QUOTA_EXCEEDED)` | 是（兼容旧呈现） |
 | 成功回答里出现 “quota” 一词，或普通完成结果残留旧的 `last_failure` | 否 |
@@ -91,11 +93,19 @@ DSH session
 2. 给出工作区检查结果；
 3. 给出绝对路径 `PROGRESS.md`、`CONTINUE.md` 与内容上限；
 4. 说明用户必须人工转交，明确禁止用 `codex_ask`/`codex_poll` 发送；
-5. 下一窗口必须显式使用真实 cwd；若 `CODEX_CWD_NOT_ALLOWED`，找用户调整允许目录；旧线程 cwd 错了就新开线程。
+5. 下一窗口必须绑定真实工作区。若你安装的是带 per-call cwd 的 `chunbo824-tech` fork，显式传 cwd；若 `CODEX_CWD_NOT_ALLOWED` 找用户调整允许目录。若你用的是公开上游 v0.11.17，它没有 per-call cwd，应修 DSH 会话目录或 Advisor 的 config 回退，并新开线程。旧线程 cwd 错了就新开线程。
 
 提醒是给模型的指令，不是安全强制。插件不保证任意模型一定遵循提醒；用户应在转交前检查两个文件。这比“静默声称已保存”更诚实。
 
 ## 6. 工作区：这不是模型幻觉
+
+### 6.0 先分清仓库与版本口径
+
+截至核对时：
+
+- 原作者 **Awenforever/dsh-codex-advisor**，公开 tag `v0.11.17`（`b67fa1a`）和 main `4a46f0a`：**没有** per-call `cwd` 参数，也没有 `allowedCwdRoots`。它通过 DSH `workingDirectory.ensure(agent)` 取 cwd，取不到才回退到 config 的 `cwd` 或 `process.cwd()`。
+- 本项目实际安装/联调的 **chunbo824-tech/dsh-codex-advisor** fork，main `a8683ea`（实质补丁提交 `51e5637b1ca3af5388eb99a2a71988990bcedcdd`，父提交 upstream main `4a46f0a`；`a8683ea` 只补文档/元数据）：保留 `version: "0.11.17"` 字段（所以只看版本号会误认），新增 per-call `cwd`、`allowedCwdRoots`、跨目录需要 `new_thread` 等补丁（[LOCAL-PATCHES](https://github.com/chunbo824-tech/dsh-codex-advisor/blob/main/docs/LOCAL-PATCHES.md)）。
+- 本插件自身仓库/Release 是 `chunbo824-tech/dsh-codex-quota-handoff`。它的下载包不包含任何 Advisor。本文“显式 cwd / allowedCwdRoots”的指导仅适用于上述 fork；原作者上游使用第 6.3 节的 B 方案。两仓库的重新分发都保留原作者 MIT 署名。
 
 ### 6.1 已见的真实故障链
 
@@ -104,7 +114,7 @@ DSH session
 这是确定性的调用与解析结果，不是模型编造：
 
 - **默认路径/回退问题**：`dsh-codex-advisor` 在未给 cwd 时先向 DSH `workingDirectory.ensure(agent)` 取值，取不到可用值时会回退到配置 cwd 或进程 `process.cwd()`；DSH Host 进程的当前目录可以是 profile/launcher 的目录，而非用户正在讨论的项目目录。仅凭“当前 shell 目录”或工具说明就假设一致并不可靠。
-- **权限边界问题**：即使后来显式传真实项目 cwd，`dsh-codex-advisor` 的 `allowedCwdRoots` 不包含该项目时会以 `CODEX_CWD_NOT_ALLOWED` 拒绝。Codex 的“只能访问当前目录”是遵守工作区边界，不是拒绝合作，也不是权限被模型“幻觉”丢了。
+- **权限边界问题（fork 特有）**：即使后来显式传真实项目 cwd，我们使用的 fork 的 `allowedCwdRoots` 不包含该项目时，会以 `CODEX_CWD_NOT_ALLOWED` 拒绝。Codex 的“只能访问当前目录”是遵守工作区边界，不是拒绝合作，也不是权限被模型“幻觉”丢了。公开上游 v0.11.17 无此参数/配置，不要对该版本照抄这一步。
 
 因此根因有两层：**工作目录绑定与验证缺失** + **插件允许目录配置未覆盖项目**。把责任归为“模型幻觉”会掩盖集成缺陷。
 
@@ -115,23 +125,23 @@ DSH session
   - 在 DSH home（`$DSH_HOME` 或 `~/.dsh`）内 → 判为 `DSH_HOME_WORKSPACE`，不给出 `.codex-handoff` 路径；
   - 配置了 `workspaceRoots` 时必须在某个白名单根目录内，否则 `OUTSIDE_ALLOWED_WORKSPACES`；
   - 根目录缺失/不可解析 → `WORKSPACE_UNRESOLVED`；
-  - 配置的交接子目录逃出工作区 → 配置阶段即拒绝。
-- 工作区不安全时，提醒改用 `WORKSPACE CHECK FAILED (...)`：明确**不要在 profile/`process.cwd()`/猜的目录写交接文件**，先让用户把 DSH 会话和 `allowedCwdRoots` 修到真实项目，再新开线程、显式 cwd。
-- `CONTINUE.md` 必须以真实项目的绝对路径开头；交给新 Codex 窗口时必须显式使用该路径，不用默认值、不复用绑定错目录的旧线程。
+  - 配置的交接子目录逃出工作区 → 配置阶段即拒绝；
+  - 对 `.codex-handoff` 与两个目标文件沿**已经存在**的路径组件逐个解析符号链接/Windows 目录联接并做包含检查；一个已有目录链接或文件链接解析到工作区外、或悬空 → `HANDOFF_PATH_UNSAFE`。这补上了只比较工作区根字符串可能被链接绕过的缺口。插件不写文件，不能代替最终写入工具的防 TOCTOU/链接检查。
+- 工作区不安全时，提醒改用 `WORKSPACE CHECK FAILED (...)`：明确**不要在 profile/`process.cwd()`/猜的目录写交接文件**，先让用户把工作区绑定修到真实项目，再按 fork 或上游各自接口新开线程。
+- `CONTINUE.md` 必须以真实项目的绝对路径开头；交给新 Codex 窗口时必须绑定该工作区，不用默认值、不复用绑定错目录的旧线程。
 - 可选 `workspaceRoots` 是第二道范围限制；它与 `dsh-codex-advisor` 的 `allowedCwdRoots` 是不同层，不能互相替代。前者限制本插件给出交接路径，后者限制 Codex advisor 能否启动在某个 cwd 的线程。
 
 ### 6.3 使用者的工作区检查表
 
 调用 Codex 前：
 
-1. DSH 会话目录 = 真实项目根目录；
-2. `dsh-codex-advisor` 的 `allowedCwdRoots` 包含该目录；不把整个磁盘或 DSH home 设为允许根；
-3. `codex_ask` 新线程显式传 `cwd`；若发现旧线程 cwd 错误，用 `new_thread: true` 新开，不继续旧线程；
-4. 读一次 `codex_status` 的线程 `cwd`，与真实路径比较。
+1. DSH 会话目录 = 真实项目根目录；读一次 `codex_status` 的线程 `cwd`，与真实路径比较。
+2. **若用我们 fork 的 `chunbo824-tech/dsh-codex-advisor` main（代码提交 `51e5637`）**：`allowedCwdRoots` 只加入该目录；`codex_ask` 新线程显式传 `cwd`；若旧线程 cwd 错，用 `new_thread: true` 新开；拒绝时不要扩成全盘。
+3. **若用原作者上游 `Awenforever/dsh-codex-advisor` 公开 v0.11.17**：不要传它没有的 cwd 参数或配置；通过 DSH 会话工作目录（或该源码支持的 config cwd 回退）把真实项目设为 cwd，然后新开线程并核对 `codex_status`。旧线程不会自动迁目录。
 
 ## 7. 安全与隐私
 
-- 运行时仅导入 `node:path`、`node:fs`（只读 `realpathSync`）、`node:os`，无网络、无子进程、无安装脚本、无第三方运行时依赖。
+- 运行时仅导入 `node:path`、`node:fs`（只读 `realpathSync` / `lstatSync` 检查链接）、`node:os`，无网络、无子进程、无安装脚本、无第三方运行时依赖。
 - 不读取 Codex 的登录凭证；不调用 Codex；不向外部上传内容。
 - 不把 Codex 的回答、用户原始请求、工具参数全文或日志写入插件状态。追加提醒只含固定的安全模板、已验证的 ISO 时间、短 ID 与绝对工作区路径。
 - 不写 `PROGRESS.md` / `CONTINUE.md`：这是 DSH 在看到提醒后用自己的正常文件工具完成的。用户应在转交前审阅、删去秘密。
@@ -145,6 +155,8 @@ DSH session
 | `workingDirectory.ensure` 抛错 | 同上，状态记录脱敏后的错误消息 |
 | 会话工作区实际位于 DSH home | `DSH_HOME_WORKSPACE`，不给交接路径 |
 | 配置了 `workspaceRoots` 但工作区不在其中 | `OUTSIDE_ALLOWED_WORKSPACES` |
+| 交接目录或文件已有符号链接/目录联接指向工作区外 | `HANDOFF_PATH_UNSAFE`，不给交接路径 |
+| `codex_poll` 延迟返回 idle + last_failure，但找不到本会话先前观察到的运行回合 | 不提醒；历史失败不能被当成本次中断 |
 | Codex 工具失败不是额度 | 不改工具结果、不提醒 |
 | 其他插件用 `value` 重写了决定 | 不追加，保留重写结果，状态记 `lastInternalError` |
 | Host 在返回结果前崩溃 / 直接在没有 DSH 的 Codex App 里耗尽额度 | 插件收不到事件，不能提醒。这是事件驱动方案的明确边界 |
@@ -153,14 +165,15 @@ DSH session
 ## 9. 兼容性与测试策略
 
 - 运行目标：DSH `0.3.0-rc.4` 的 Host `tools/post-execute` / `workingDirectory` 契约。
-- 识别目标：`dsh-codex-advisor` `0.11.17` 的工具输出形式；只依赖该输出的公开事实“工具名 + 结构化 code + 可选 reset/quota 字段”。
-- 单元测试使用 Node 内置 `node:test`，不调用 Codex、不消耗 Codex 额度、不触网。覆盖：配置、错误码真假阳性、重置时间、路径包含/白名单、DSH home 拒绝、提醒文本、追加决定不破坏结果、cleanup、诊断。
+- 识别目标：实际依赖的 `chunbo824-tech/dsh-codex-advisor` fork（代码提交 `51e5637`）的 `codex_ask` / `codex_poll` 输出（包版本字段仍写 0.11.17，不能只用版本号识别）；本轮还直接比对了原作者公开 tag `v0.11.17` 与其 main `4a46f0a` 源码。上游有同一结构化额度失败，**没有** fork 的 cwd 接口；上述按版本的说明已分清。只依赖结果事实“工具名 + 结构化 code + 可选 reset/quota 字段 + 短 ID”，以及本插件自己观察到的 running → terminal 关联。
+- 单元测试使用 Node 内置 `node:test`，不调用 Codex、不消耗 Codex 额度、不触网。v1.1.0 共 25 项，覆盖：配置、直接/延迟轮询额度错误真假阳性、历史失败防重、以 turn/thread 关联且一次有效、重置时间、路径包含/白名单、DSH home 拒绝、交接路径符号链接逃逸、提醒文本、追加决定不破坏结果、每会话诊断隔离、只在追加后更新诊断、cleanup。
 - 发布前执行 `npm test`、`npm pack --dry-run`，对真实 DSH 做本地 bundle 安装验证；实际额度耗尽不在发布验证中刻意制造，若未做端到端额度触发须明确标注。
 
 ## 10. 致谢与引用
 
 - **DeepSeek Harness（DSH）**：Host 插件、`tools/post-execute` waterfall、`workingDirectory`、工具注册与 bundle 契约来自该平台。本插件只使用公开契约，没有复制宿主源代码。DSH 以 MIT 许可发布：<https://github.com/deepseek-ai/deepseek-harness>。
-- **dsh-codex-advisor**（Awenforever，MIT）：本插件与它的 `codex_ask` / `codex_poll` 工具输出约定配合。阅读其结果文件名与错误码以确认兼容性；未复制或修改其代码，也不把它作为运行时依赖。上游：<https://github.com/Awenforever/dsh-codex-advisor>，本机所用版本为 0.11.17。
+- **Awenforever/dsh-codex-advisor**（原作者，MIT）：本插件与其 `codex_ask` / `codex_poll`、额度错误及配额字段的输出约定配合，尤其感谢它让 DSH 会话可复用本机 Codex 登录；未复制或修改其代码，也不把它作为运行时依赖。上游：<https://github.com/Awenforever/dsh-codex-advisor>，公开 tag `v0.11.17` / main `4a46f0a`。
+- **chunbo824-tech/dsh-codex-advisor**（MIT 上游项目的 fork，main `a8683ea`，实质补丁提交 `51e5637`，父提交 `4a46f0a`）：本机实际安装的 Advisor 检出，自报 `version: 0.11.17` 但含 per-call `cwd` / `allowedCwdRoots` 等本地补丁；本插件文档中依赖这些能力的指导仅适用于它。仓库：<https://github.com/chunbo824-tech/dsh-codex-advisor>。
 - Node.js 内置模块：无其他第三方依赖。
 
 Markdown 链接使用相对仓库路径；外部链接只在上面的致谢和 README 中作为署名引用，不在运行时访问。

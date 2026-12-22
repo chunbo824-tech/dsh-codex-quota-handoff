@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
@@ -8,9 +8,11 @@ import {
   classifyWorkspace,
   ConfigError,
   detectQuotaFailure,
+  matchPendingQuota,
   pathInside,
   resolveConfig,
   statusReport,
+  trackPendingTurns,
 } from '../lib/core.js';
 
 const temporary = [];
@@ -83,6 +85,48 @@ test('quota metadata and reset time are extracted without prompts or answers', (
   assert.equal(noReset.threadId, null);
 });
 
+test('a failed turn polled late as idle is correlated once with the observed running turn', () => {
+  const pending = new Map();
+  const ask = { name: 'codex_ask', arguments: {} };
+  const running = { isError: false, value: { status: 'running', thread_id: 'thread-1', turn_id: 'turn-1' }, content: [] };
+  const idle = {
+    isError: false,
+    value: {
+      status: 'idle', thread_id: 'thread-1', turn_id: null,
+      last_failure: { status: 'failed', code: 'CODEX_QUOTA_EXCEEDED', message: 'Codex quota is exhausted; it resets at 2026-12-22T21:23:56Z' },
+    },
+    content: [{ type: 'text', text: 'status: idle\n\nlast failure: CODEX_QUOTA_EXCEEDED' }],
+  };
+  const poll = { name: 'codex_poll', arguments: { thread_id: 'thread-1', turn_id: 'turn-1' } };
+  assert.equal(detectQuotaFailure(poll, idle, { pending }), null); // no pending yet: historical failure is ignored
+  trackPendingTurns(ask, running, pending);
+  assert.equal(pending.size, 1);
+  assert.equal(detectQuotaFailure(ask, idle, { pending }), null, 'only codex_poll may consume this idle shape');
+  const hit = detectQuotaFailure(poll, idle, { pending });
+  assert.equal(hit.code, 'CODEX_QUOTA_EXCEEDED');
+  assert.equal(hit.tool, 'codex_poll');
+  assert.equal(hit.turnId, 'turn-1');
+  assert.equal(hit.resetAt, '2026-12-22T21:23:56.000Z');
+  assert.ok(matchPendingQuota(poll, idle, pending));
+  trackPendingTurns(poll, idle, pending);
+  assert.equal(pending.size, 0);
+  assert.equal(detectQuotaFailure(poll, idle, { pending }), null, 'a re-polled old failure cannot notify twice');
+});
+
+test('an idle failure only matches its own turn and thread', () => {
+  const pending = new Map([
+    ['thread-1\0turn-1', { key: 'thread-1\0turn-1', threadId: 'thread-1', turnId: 'turn-1' }],
+  ]);
+  const idle = { isError: false, value: { status: 'idle', thread_id: 'thread-1', last_failure: { code: 'CODEX_QUOTA_EXCEEDED' } }, content: [] };
+  assert.equal(detectQuotaFailure({ name: 'codex_poll', arguments: { thread_id: 'thread-1', turn_id: 'turn-2' } }, idle, { pending }), null);
+  assert.equal(detectQuotaFailure({ name: 'codex_poll', arguments: { thread_id: 'thread-2', turn_id: 'turn-1' } }, idle, { pending }), null);
+  assert.ok(detectQuotaFailure({ name: 'codex_poll', arguments: { thread_id: 'thread-1', turn_id: 'turn-1' } }, idle, { pending }));
+  assert.ok(detectQuotaFailure({ name: 'codex_poll', arguments: {} }, idle, { pending }), 'a sole pending turn on the reported thread is unambiguous');
+  const two = new Map(pending);
+  two.set('thread-1\0turn-2', { key: 'thread-1\0turn-2', threadId: 'thread-1', turnId: 'turn-2' });
+  assert.equal(detectQuotaFailure({ name: 'codex_poll', arguments: {} }, idle, { pending: two }), null);
+});
+
 test('workspace classification rejects DSH home and paths outside the allowlist', () => {
   const base = tempDir();
   const dshHome = path.join(base, '.dsh');
@@ -110,6 +154,19 @@ test('workspace classification rejects DSH home and paths outside the allowlist'
   assert.deepEqual(classifyWorkspace({ root: '', handoffDir: '.codex-handoff', dshHome }), { ok: false, code: 'WORKSPACE_UNRESOLVED', workspace: null });
   assert.equal(pathInside('C:\\work', 'C:\\WORK\\demo', 'win32'), true);
   assert.equal(pathInside('C:\\work', 'C:\\work2\\demo', 'win32'), false);
+});
+
+test('existing junctions or symlinks at the handoff directory cannot escape the workspace', () => {
+  const base = tempDir();
+  const project = path.join(base, 'project');
+  const outside = path.join(base, 'outside');
+  mkdirSync(project, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  symlinkSync(outside, path.join(project, '.codex-handoff'), process.platform === 'win32' ? 'junction' : 'dir');
+  const result = classifyWorkspace({ root: project, handoffDir: '.codex-handoff', dshHome: path.join(base, '.dsh') });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'HANDOFF_PATH_UNSAFE');
+  assert.equal('progressPath' in result, false);
 });
 
 test('safe reminder gives exact files, isolates workspace, and never sends', () => {
@@ -158,5 +215,6 @@ test('status report exposes metadata and no secret prompt text', () => {
   assert.equal(report.automaticSend, false);
   assert.equal(report.workspace.progressPath, 'X/y/PROGRESS.md');
   assert.equal(report.lastIncident.code, 'CODEX_QUOTA_EXCEEDED');
+  assert.deepEqual(report.pendingTurnIds, []);
   assert.ok(!JSON.stringify(report).includes('answer'));
 });

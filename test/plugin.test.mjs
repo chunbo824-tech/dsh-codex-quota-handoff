@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -39,7 +39,7 @@ function context(root) {
   const dir = tempDir();
   const project = path.join(dir, 'project');
   mkdirSync(project, { recursive: true });
-  return { project, root: root ?? project };
+  return { project: realpathSync.native(project), root: root ?? project };
 }
 function quotaResult(overrides = {}) {
   return {
@@ -106,6 +106,7 @@ test('a later block decision and a value rewrite are not corrupted', async () =>
   assert.equal(await feature(execFor(project), result, async () => replacement), replacement);
   const status = await h.registered.get('quota_handoff_status').execute({}, execFor(project));
   assert.match(status.lastInternalError, /replaced the result value/);
+  assert.equal(status.lastIncident, null, 'a decision without appended reminder is not an incident');
 });
 
 test('no agent or a throwing workingDirectory service leads to a safe warning, not a profile path', async () => {
@@ -170,6 +171,70 @@ test('diagnostic reports last quota event, handoff paths, and no automatic send'
   const rendered = statusDef.output.render({}, after);
   assert.equal(rendered[0].type, 'text');
   assert.match(rendered[0].text, /"automaticSend": false/);
+});
+
+test('diagnostic state is scoped to the calling session, not shared across agents', async () => {
+  const { project } = context();
+  const h = setup({ root: project });
+  const statusDef = h.registered.get('quota_handoff_status');
+  const first = execFor(project);
+  const second = { ...execFor(project), agent: { id: 'session-2' } };
+  await h.post[0](first, quotaResult(), async () => ({ kind: 'accept' }));
+  assert.equal((await statusDef.execute({}, first)).lastIncident.code, 'CODEX_QUOTA_EXCEEDED');
+  const other = await statusDef.execute({}, second);
+  assert.equal(other.lastIncident, null);
+  assert.deepEqual(other.pendingTurnIds, []);
+});
+
+test('late codex_poll idle is correlated with the previously observed running turn and fires once', async () => {
+  const { project } = context();
+  const h = setup({ root: project });
+  const feature = h.post[0];
+  const statusDef = h.registered.get('quota_handoff_status');
+  const ask = execFor(project);
+  const running = {
+    isError: false,
+    value: { status: 'running', thread_id: 'thread-1', turn_id: 'turn-1' },
+    content: [{ type: 'text', text: 'status: running\nthread: thread-1  turn: turn-1' }],
+  };
+  const accepted = { kind: 'accept' };
+  assert.equal(await feature(ask, running, async () => accepted), accepted);
+  assert.deepEqual((await statusDef.execute({}, ask)).pendingTurnIds, ['turn-1']);
+
+  const idle = {
+    isError: false,
+    value: {
+      status: 'idle', thread_id: 'thread-1', turn_id: null,
+      last_failure: { status: 'failed', code: 'CODEX_QUOTA_EXCEEDED', message: 'Codex quota is exhausted; it resets at 2026-12-22T21:23:56.000Z' },
+    },
+    content: [{ type: 'text', text: 'status: idle\n\nlast failure: CODEX_QUOTA_EXCEEDED - reset time...' }],
+  };
+  const poll = { ...ask, name: 'codex_poll', arguments: { thread_id: 'thread-1', turn_id: 'turn-1', wait_seconds: 60 } };
+  const first = await feature(poll, idle, async () => accepted);
+  assert.equal(first.content.length, 2);
+  assert.match(first.content[1].text, /QUOTA EXHAUSTED/);
+  assert.match(first.content[1].text, /old turn: turn-1/);
+  assert.match(first.content[1].text, /2026-12-22T21:23:56\.000Z/);
+  const state = await statusDef.execute({}, ask);
+  assert.equal(state.lastIncident.tool, 'codex_poll');
+  assert.equal(state.lastIncident.turnId, 'turn-1');
+  assert.deepEqual(state.pendingTurnIds, []);
+
+  const again = { kind: 'accept' };
+  assert.equal(await feature(poll, idle, async () => again), again, 'the historical failure cannot notify a second time');
+});
+
+test('an idle quota record without a correlated running turn is historical noise', async () => {
+  const { project } = context();
+  const h = setup({ root: project });
+  const idle = {
+    isError: false,
+    value: { status: 'idle', last_failure: { code: 'CODEX_QUOTA_EXCEEDED' } },
+    content: [{ type: 'text', text: 'status: idle\nmessage: CODEX_QUOTA_EXCEEDED' }],
+  };
+  const accepted = { kind: 'accept' };
+  assert.equal(await h.post[0]({ ...execFor(project), name: 'codex_poll', arguments: { turn_id: 'turn-old' } }, idle, async () => accepted), accepted);
+  assert.equal((await h.registered.get('quota_handoff_status').execute({}, execFor(project))).lastIncident, null);
 });
 
 test('disabled config registers nothing', () => {

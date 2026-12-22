@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-quota-handoff",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "A passive DSH Host plugin that turns a Codex quota-exhaustion result into a reminder for DSH to save progress and prepare a manual continuation prompt for a fresh Codex window.",
   "license": "MIT",
   "author": "chunbo824-tech",
