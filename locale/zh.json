@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex 额度断点交接",
+    "description": "Codex 额度耗尽时，提醒 DSH 保存工程进度，并准备一份供你转交给新 Codex 窗口的继续任务说明；不会自动发送。"
+  }
+}

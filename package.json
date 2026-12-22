@@ -1,0 +1,56 @@
+{
+  "name": "dsh-codex-quota-handoff",
+  "version": "1.0.0",
+  "description": "A passive DSH Host plugin that turns a Codex quota-exhaustion result into a reminder for DSH to save progress and prepare a manual continuation prompt for a fresh Codex window.",
+  "license": "MIT",
+  "author": "chunbo824-tech",
+  "homepage": "https://github.com/chunbo824-tech/dsh-codex-quota-handoff#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chunbo824-tech/dsh-codex-quota-handoff.git"
+  },
+  "bugs": {
+    "url": "https://github.com/chunbo824-tech/dsh-codex-quota-handoff/issues"
+  },
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "docs",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "pack:check": "npm pack --dry-run"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "codex",
+    "quota",
+    "handoff",
+    "continuity"
+  ],
+  "engines": {
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

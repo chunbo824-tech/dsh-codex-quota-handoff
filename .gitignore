@@ -1,0 +1,5 @@
+node_modules/
+*.tgz
+.codex-handoff/
+.DS_Store
+Thumbs.db

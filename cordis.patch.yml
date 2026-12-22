@@ -1,0 +1,7 @@
+- insert:
+    - id: codex-quota-handoff
+      name: dsh-codex-quota-handoff
+      config:
+        enabled: true
+        handoffDir: .codex-handoff
+        workspaceRoots: []

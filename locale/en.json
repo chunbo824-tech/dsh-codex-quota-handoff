@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex quota handoff",
+    "description": "When Codex runs out of quota, reminds DSH to save project progress and prepare a manual continuation prompt for a fresh Codex window. It never sends the prompt."
+  }
+}
