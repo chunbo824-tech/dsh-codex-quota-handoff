@@ -33,7 +33,7 @@ function setup({ root, ensure = async () => root, config = {} } = {}) {
   };
   // These tests isolate the quota listener; the bundled Advisor is exercised by
   // its own fork suite and by the installed-profile verification.
-  const dispose = apply(ctx, { advisor: false, ...config });
+  const dispose = apply(ctx, { advisor: false, externalBridge: false, ...config });
   return { post, registered, calls, dispose, isDisposed: () => disposed, emitDispose: () => disposeCallbacks.forEach((fn) => fn()) };
 }
 
@@ -173,6 +173,23 @@ test('diagnostic reports last quota event, handoff paths, and no automatic send'
   const rendered = statusDef.output.render({}, after);
   assert.equal(rendered[0].type, 'text');
   assert.match(rendered[0].text, /"automaticSend": false/);
+});
+
+test('hook setup refuses to write without explicit user approval and returns a manual guide', async () => {
+  const { project } = context();
+  const h = setup({ root: project });
+  const setupTool = h.registered.get('quota_handoff_setup');
+  assert.ok(setupTool, 'setup tool is registered');
+  const before = await setupTool.execute({ action: 'status' }, execFor(project));
+  assert.equal(before.ok, true);
+  assert.ok(before.codexHook);
+  const refused = await setupTool.execute({ action: 'install' }, execFor(project));
+  assert.equal(refused.ok, false);
+  assert.equal(refused.consentRequired, true);
+  assert.match(refused.manualGuide, /PostModelRequest/);
+  const after = await setupTool.execute({ action: 'status' }, execFor(project));
+  assert.equal(after.codexHook.installed, before.codexHook.installed, 'no hook was installed without consent');
+  h.dispose();
 });
 
 test('diagnostic state is scoped to the calling session, not shared across agents', async () => {

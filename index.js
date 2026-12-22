@@ -17,12 +17,21 @@ import {
   statusReport,
   trackPendingTurns,
 } from './lib/core.js';
-import { apply as applyAdvisor } from './vendor/dsh-codex-advisor/index.js';
+import { apply as applyAdvisor, managerForContext } from './vendor/dsh-codex-advisor/index.js';
+import { ExternalCodexBridge, listPendingEvents } from './lib/external-bridge.mjs';
+import { dispatchExternalQuotaEvent } from './lib/external-dispatch.mjs';
+import {
+  codexHookStatus,
+  findNodeExecutable,
+  installCodexHook,
+  manualCodexHookGuide,
+  removeCodexHook,
+} from './lib/codex-hook-install.mjs';
 
 export const name = 'codex-quota-handoff';
 export const inject = ['tools'];
 
-function applyQuota(ctx, rawConfig = {}) {
+function applyQuota(ctx, rawConfig = {}, { getAdvisor = () => null } = {}) {
   const config = resolveConfig(rawConfig);
   if (!config.enabled) return undefined;
 
@@ -46,6 +55,16 @@ function applyQuota(ctx, rawConfig = {}) {
     }
   };
   const dshHome = defaultDshHome(process.env);
+  const externalState = {
+    enabled: config.externalBridge,
+    bridge: 'file-spool',
+    handled: 0,
+    lastEventAt: null,
+    lastEventId: null,
+    lastWriterSessionId: null,
+    lastWriterWorkspace: null,
+    lastError: null,
+  };
 
   async function inspectWorkspace(exec, session) {
     const directories = get('workingDirectory');
@@ -134,6 +153,41 @@ function applyQuota(ctx, rawConfig = {}) {
     if (typeof offPost === 'function') disposers.push(offPost);
   }
 
+  if (config.externalBridge) {
+    let externalBridge = null;
+    externalBridge = new ExternalCodexBridge({
+      dshHome,
+      onEvent: async (event) => {
+        try {
+          const writer = await dispatchExternalQuotaEvent(event, { ctx, config, dshHome });
+          externalState.handled += 1;
+          externalState.lastEventAt = new Date().toISOString();
+          externalState.lastEventId = event.id;
+          externalState.lastWriterSessionId = writer.sessionId;
+          externalState.lastWriterWorkspace = writer.workspace;
+          externalState.lastError = null;
+          const advisor = getAdvisor();
+          if (advisor && typeof advisor.noteExternalQuotaFailure === 'function') {
+            advisor.noteExternalQuotaFailure({
+              workspace: writer.workspace,
+              failedAt: event.observed_at,
+              resetAt: event.reset_at ?? null,
+              threadId: event.thread_id ?? null,
+            });
+          }
+        } catch (error) {
+          externalState.lastError = String(error?.message ?? error).slice(0, 500);
+          throw error;
+        }
+      },
+      log: (level, data) => {
+        if (level === 'warn' && data?.message) externalState.lastError = String(data.message).slice(0, 500);
+      },
+    });
+    externalBridge.start();
+    disposers.push(() => externalBridge?.stop());
+  }
+
   const tools = get('tools');
   if (tools && typeof tools.register === 'function') {
     const statusTool = {
@@ -148,11 +202,76 @@ function applyQuota(ctx, rawConfig = {}) {
       },
       execute: async (_args, exec) => {
         const state = stateFor(exec);
-        return statusReport({ config, state, workspace: await inspectWorkspace(exec, state) });
+        const report = statusReport({ config, state, workspace: await inspectWorkspace(exec, state) });
+        report.externalCodex = {
+          ...externalState,
+          pendingEvents: config.externalBridge ? listPendingEvents(dshHome).length : 0,
+        };
+        report.externalCodex.hook = codexHookStatus({ codexHome: undefined, dshHome });
+        return report;
       },
     };
     const offTool = tools.register(statusTool);
     if (typeof offTool === 'function') disposers.push(offTool);
+
+    const setupTool = {
+      name: 'quota_handoff_setup',
+      description: [
+        'Configure (or inspect/remove) the Codex→DSH quota-handoff Hook.',
+        'On the first deployment, ASK THE USER ONCE for permission before calling action=install with userApproved:true.',
+        'Explain that this may modify $CODEX_HOME/hooks.json, copy a local hook script, and — if computer-use permission is granted — let DSH review/trust the new hook in Codex.',
+        'If the user declines, do not install: stop this onboarding, do not start automatic mode, and present the returned manualGuide for manual setup.',
+        'After install, Codex still requires its own Hooks review/trust; verify that separately.',
+      ].join(' '),
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['status', 'install', 'remove'], description: 'Inspect, install, or remove the Codex hook.' },
+          userApproved: { type: 'boolean', description: 'Set true only after the user explicitly approved the one-time computer-operation/config setup.' },
+        },
+        required: ['action'],
+      },
+      timeoutMs: 30000,
+      isConcurrencySafe: () => true,
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      execute: async (args) => {
+        const action = args?.action ?? 'status';
+        try {
+          if (action === 'status') {
+            return { ok: true, codexHook: codexHookStatus({ dshHome }), guide: codexHookStatus({ dshHome }).installed ? undefined : manualCodexHookGuide(dshHome) };
+          }
+          if (action === 'remove') {
+            return { ok: true, removed: removeCodexHook(), note: 'Codex may still list/trust the now-removed hook until its next scan.' };
+          }
+          if (action === 'install') {
+            if (args?.userApproved !== true) {
+              return {
+                ok: false,
+                consentRequired: true,
+                stopConversation: true,
+                message: 'Ask the user once for permission to modify Codex hooks and use computer operation to finish its Hook trust. Do not install unless they say yes. If they decline, stop this onboarding and present manualGuide.',
+                manualGuide: manualCodexHookGuide(dshHome),
+              };
+            }
+            const result = installCodexHook({ dshHome, nodeExecutable: findNodeExecutable() });
+            return {
+              ok: true,
+              ...result,
+              codexHook: codexHookStatus({ dshHome }),
+              nextStep: 'Codex requires user review/trust of the changed hook (Settings → Hooks or /hooks). Within the user\'s one-time computer-use permission, DSH may operate the Codex UI to trust it; otherwise tell the user to do that step. Do not start automatic mode before the hook is usable.',
+            };
+          }
+          return { ok: false, error: `unknown action: ${String(action)}` };
+        } catch (error) {
+          return { ok: false, error: String(error?.message ?? error), manualGuide: action === 'install' ? manualCodexHookGuide(dshHome) : undefined };
+        }
+      },
+    };
+    const offSetup = tools.register(setupTool);
+    if (typeof offSetup === 'function') disposers.push(offSetup);
   }
 
   const dispose = () => {
@@ -181,9 +300,13 @@ export function apply(ctx, rawConfig = {}) {
     advisor = source.advisor ?? {};
     delete source.advisor;
   }
-  const disposeQuota = applyQuota(ctx, source);
+  const disposeQuota = applyQuota(ctx, source, { getAdvisor: () => managerForContext(ctx) });
   if (source && typeof source === 'object' && source.enabled === false) return disposeQuota;
   if (advisor === false) return disposeQuota;
+  if (advisor && typeof advisor === 'object' && !Array.isArray(advisor) && advisor.autoHandoffDir === undefined
+    && source && typeof source === 'object' && typeof source.handoffDir === 'string') {
+    advisor = { ...advisor, autoHandoffDir: source.handoffDir };
+  }
   applyAdvisor(ctx, advisor);
   return disposeQuota;
 }

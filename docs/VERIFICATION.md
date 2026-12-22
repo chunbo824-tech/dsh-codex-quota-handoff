@@ -1,4 +1,4 @@
-# Verification — v1.2.0
+# Verification — v1.2.0 (historical; see v1.3.0-VERIFICATION.md for current)
 
 Date: 2026-12-22 (Asia/Shanghai)
 

@@ -40,7 +40,7 @@ const failure = (tool = 'codex_ask', value = quotaValue) => ({
 });
 
 test('config defaults and validation are deterministic', () => {
-  assert.deepEqual(resolveConfig(), { enabled: true, handoffDir: '.codex-handoff', workspaceRoots: [] });
+  assert.deepEqual(resolveConfig(), { enabled: true, handoffDir: '.codex-handoff', workspaceRoots: [], externalBridge: true });
   assert.equal(resolveConfig({ enabled: false }).enabled, false);
   assert.equal(resolveConfig({ handoffDir: 'docs\\handoff' }).handoffDir, 'docs/handoff');
   for (const value of [
