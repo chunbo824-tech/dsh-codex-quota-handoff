@@ -20,7 +20,7 @@ function filesUnder(dir) {
 
 test('manifest is an MIT all-in-one DSH bundle with the bundled Advisor client and all declared files present', () => {
   assert.equal(pkg.name, 'dsh-codex-quota-handoff');
-  assert.equal(pkg.version, '1.5.2');
+  assert.equal(pkg.version, '1.6.1');
   assert.equal(pkg.license, 'MIT');
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
@@ -28,7 +28,7 @@ test('manifest is an MIT all-in-one DSH bundle with the bundled Advisor client a
   assert.equal(pkg.dsh.client.immediately, true);
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.4');
   assert.ok(existsSync(path.join(root, 'LICENSE')));
-  assert.match(read('LICENSE'), /^MIT License\n/);
+  assert.match(read('LICENSE'), /^MIT License\r?\n/);
   for (const exported of Object.values(pkg.exports)) {
     const concrete = exported.includes('*') ? exported.replace('*', 'en') : exported;
     assert.ok(existsSync(path.join(root, concrete)), `missing export ${exported}`);
@@ -39,7 +39,7 @@ test('manifest is an MIT all-in-one DSH bundle with the bundled Advisor client a
   }
   assert.match(read('cordis.patch.yml'), /id: codex-quota-handoff/);
   assert.match(read('cordis.patch.yml'), /name: dsh-codex-quota-handoff/);
-  assert.match(read('client.js'), /^window\.__ModuleLoader__\.load\(\{\n  id: 'dsh-codex-quota-handoff',/);
+  assert.match(read('client.js'), /^window\.__ModuleLoader__\.load\(\{\r?\n  id: 'dsh-codex-quota-handoff',/);
   assert.equal(JSON.parse(read('vendor/dsh-codex-advisor/package.json')).version, '0.15.0');
   assert.match(read('vendor/dsh-codex-advisor/PROVENANCE.md'), /9b800f6/);
 });
@@ -62,11 +62,14 @@ test('the bundle is generic and does not embed the motivating project or machine
   }
 });
 
-test('runtime source stays local and passive: no network, child process, or Codex call', () => {
+test('the quota listener stays local with a single DART process adapter', () => {
   const runtime = ['index.js', ...filesUnder('lib')].map(read).join('\n');
-  for (const token of ['node:http', 'node:https', 'node:net', 'node:dgram', 'node:child_process', "from 'undici'", "from 'axios'", 'fetch(', 'execFile(', 'spawn(', 'codex_ask(', 'codex_poll(']) {
+  const listener = ['index.js', ...filesUnder('lib')].filter((file) => file !== 'lib/dart-recovery.mjs').map(read).join('\n');
+  for (const token of ['node:http', 'node:https', 'node:net', 'node:dgram', "from 'undici'", "from 'axios'", 'fetch(', 'spawn(', 'codex_ask(', 'codex_poll(']) {
     assert.equal(runtime.includes(token), false, `unexpected runtime capability: ${token}`);
   }
+  assert.doesNotMatch(listener, /node:child_process/);
+  assert.match(read('lib/dart-recovery.mjs'), /'-I', '-B', '-m', 'dart_core\.recovery_package'/);
   // It observes tools/post-execute and adds text; it does not call a model.
   assert.match(runtime, /tools\/post-execute/);
   assert.match(runtime, /QUOTA EXHAUSTED/);

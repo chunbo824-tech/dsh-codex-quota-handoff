@@ -97,6 +97,7 @@ test('the DSH bridge consumes each pending event once and moves it to processed'
     const seen = [];
     const bridge = new ExternalCodexBridge({
       dshHome: dir,
+      now: () => NOW,
       onEvent: async (event) => { seen.push(event); },
       setTimer: () => ({ unref() {} }),
       clearTimer: () => {},
@@ -118,6 +119,7 @@ test('a failed bridge consumer quarantines the event instead of looping forever'
     let calls = 0;
     const bridge = new ExternalCodexBridge({
       dshHome: dir,
+      now: () => NOW,
       onEvent: async () => { calls += 1; throw new Error('no DSH session service'); },
       setTimer: () => ({ unref() {} }),
       clearTimer: () => {},

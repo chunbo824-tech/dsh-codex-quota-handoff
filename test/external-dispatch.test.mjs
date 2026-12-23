@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dispatchExternalQuotaEvent, buildExternalHandoffPrompt } from '../lib/external-dispatch.mjs';
@@ -36,7 +36,7 @@ test('an external Codex event wakes a fresh DSH handoff-writer session in the sa
       onWriterReady: (writer) => { calls.push(['ready', writer.sessionId]); },
     });
     assert.equal(calls[0][0], 'create');
-    assert.equal(calls[0][1].cwd, f.workspace);
+    assert.equal(calls[0][1].cwd, realpathSync.native(f.workspace));
     assert.match(calls[0][1].sessionId, /^session-/);
     assert.equal(calls[1][0], 'ready');
     assert.equal(calls[1][1], result.sessionId, 'incident is registered before the prompt is queued');
@@ -45,9 +45,8 @@ test('an external Codex event wakes a fresh DSH handoff-writer session in the sa
     assert.equal(calls[2][1].mode, 'queue');
     assert.equal(calls[2][1].content[0].type, 'text');
     assert.match(calls[2][1].content[0].text, /Codex quota-handoff → DSH bridge/);
-    assert.match(calls[2][1].content[0].text, /progress_path/);
-    assert.match(calls[2][1].content[0].text, /continue_path/);
-    assert.match(calls[2][1].content[0].text, /Do not call codex_ask/);
+    assert.match(calls[2][1].content[0].text, /quota_handoff_resume/);
+    assert.doesNotMatch(calls[2][1].content[0].text, /transcript_path|quota_handoff_template/);
     assert.equal(calls[2][2], false);
     assert.ok(result.workspace.endsWith('project'));
   } finally { rmSync(f.base, { recursive: true, force: true }); }
@@ -99,9 +98,9 @@ test('the bridge prompt is metadata-directed and does not echo arbitrary transcr
     workspace: 'D:\\work\\project',
     progressPath: 'D:\\work\\project\\.codex-handoff\\PROGRESS.md',
     continuePath: 'D:\\work\\project\\.codex-handoff\\CONTINUE.md',
-  });
+  }, { enhancedEvaluation: true });
   assert.match(text, /thread-abc/);
   assert.match(text, /2026-12-22T13:23:56\.000Z/);
   assert.match(text, /work only here/i);
-  assert.match(text, /Do not send the continuation yourself/);
+  assert.match(text, /does not authorize any domain action/);
 });

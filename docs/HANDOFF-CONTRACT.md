@@ -1,5 +1,7 @@
 # Codex quota handoff contract v1.0.0
 
+In quota 1.6.0 this contract applies to the supplemental documents generated with `enhancedEvaluation: true`. The workflow and automatic file gate below describe the 1.5 series. See [DART recovery](DART-RECOVERY.md) for the current recovery path.
+
 Status: **normative and implemented** by `dsh-codex-quota-handoff` v1.4.0 and the bundled Advisor v0.14.0. Schema id: `dsh.codex.quota-handoff`, version `1.0.0`.
 
 This contract closes the gap where a fresh, non-empty pair of Markdown files could arm automatic resume even though it was only a plugin test log rather than a usable project handoff. A handoff is now **three files plus a deterministic validation result**, not merely two files with a recent mtime.

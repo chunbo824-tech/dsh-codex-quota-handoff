@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Codex 额度断点交接",
-    "description": "Codex 额度耗尽时，提醒 DSH 保存进度并写交接说明；内置 Codex Advisor，卡片开关默认手动模式，显式开启自动模式后 5 小时 01 分会续跑同一线程。"
+    "description": "Codex 额度耗尽时，向 DSH 提供已核验的 DART 恢复背景。内置 Codex Advisor，卡片默认使用手动模式，可显式开启自动模式通知 DSH。"
   }
 }

@@ -438,7 +438,8 @@ export function hintFor(code) {
 }
 
 export class AdvisorManager {
-  constructor({ ctx, config, store, logger, spawn, cwdResolver }) {
+  constructor({ ctx, config, store, logger, spawn, cwdResolver, readRecovery = null }) {
+    this.readRecovery = readRecovery;
     this.ctx = ctx;
     this.config = config;
     this.store = store;
@@ -893,6 +894,14 @@ export class AdvisorManager {
     try {
       for (const pending of this.auto.pendingHandoffs()) {
         if (!pending.workspace) continue;
+        if (this.readRecovery) {
+          const validation = await this.readRecovery(pending.workspace);
+          const current = this.auto.stateFor(pending.key);
+          if (this.disposed || current.state !== 'waiting_handoff' || current.incident_id !== pending.incidentId) continue;
+          this.auto.setHandoffValidation(pending.key, validation);
+          if (validation.ok) this.auto.markHandoffReady(pending.key);
+          continue;
+        }
         const notBefore = Date.parse(pending.failedAt);
         if (autoHandoffReady(pending.workspace, {
           handoffDir: this.config.autoHandoffDir || AUTO_HANDOFF_DIR,
@@ -919,11 +928,16 @@ export class AdvisorManager {
     if (!state.enabled || (state.state !== 'waiting' && state.state !== 'sending') || !state.workspace) {
       throw new AdvisorError('CODEX_AUTO_NOT_ARMED', 'automatic continuation has no verified handoff waiting to send');
     }
-    const validation = validateHandoffBundle(state.workspace, {
+    const validation = this.readRecovery ? await this.readRecovery(state.workspace) : validateHandoffBundle(state.workspace, {
       handoffDir: this.config.autoHandoffDir || AUTO_HANDOFF_DIR,
       expected: { incidentId: state.incident_id, failedAt: state.failed_at, resetAt: state.reset_at },
       includeText: true,
     });
+    this.assertAlive();
+    const current = this.auto.stateFor(key);
+    if (!current.enabled || current.state !== state.state || current.incident_id !== state.incident_id) {
+      throw new AdvisorError('CODEX_AUTO_NOT_ARMED', 'automatic handoff authorization changed during recovery verification');
+    }
     this.auto.setHandoffValidation(key, validation);
     if (!validation.ok) {
       throw new AdvisorError('CODEX_AUTO_HANDOFF_INVALID', `automatic continuation refused: the handoff contract failed (${validation.primary_code})`, {
@@ -950,7 +964,13 @@ export class AdvisorManager {
     if (!controller || typeof controller.prompt !== 'function') {
       throw new AdvisorError('CODEX_AUTO_NO_SESSION_CONTROLLER', 'DSH sessionController is unavailable for an automatic continuation');
     }
-    const prompt = buildAutoContinueDSHPrompt({
+    const prompt = this.readRecovery ? [
+      '[DART quota handoff]',
+      `Present the current DART recovery context for a new window in ${JSON.stringify(state.workspace)}.`,
+      'This notice is for read-only handoff. Do not invoke Codex or replay any prior action. DART alone controls execution through its normal scheduler.',
+      '',
+      validation.package.context,
+    ].join('\n') : buildAutoContinueDSHPrompt({
       workspace: state.workspace,
       failedAt: state.failed_at,
       resetAt: state.reset_at,

@@ -40,14 +40,14 @@ const failure = (tool = 'codex_ask', value = quotaValue) => ({
 });
 
 test('config defaults and validation are deterministic', () => {
-  assert.deepEqual(resolveConfig(), { enabled: true, handoffDir: '.codex-handoff', workspaceRoots: [], externalBridge: false, allowHookSetup: false });
+  assert.deepEqual(resolveConfig(), { enabled: true, handoffDir: '.codex-handoff', workspaceRoots: [], externalBridge: false, allowHookSetup: false, enhancedEvaluation: false });
   assert.equal(resolveConfig({ enabled: false }).enabled, false);
   assert.equal(resolveConfig({ handoffDir: 'docs\\handoff' }).handoffDir, 'docs/handoff');
   for (const value of [
     null, [], 'x', { enabled: 'yes' }, { handoffDir: '../outside' }, { handoffDir: '/absolute' },
     { handoffDir: 'C:\\absolute' }, { handoffDir: '' }, { workspaceRoots: ['relative'] },
     { workspaceRoots: 'C:\\work' }, { unknown: true }, { externalBridge: true },
-    { allowHookSetup: 'yes' },
+    { allowHookSetup: 'yes' }, { enhancedEvaluation: 'yes' },
   ]) {
     // null means "no config" and is intentionally accepted.
     if (value === null) assert.deepEqual(resolveConfig(null), resolveConfig());
@@ -166,38 +166,42 @@ test('workspace classification rejects DSH home and paths outside the allowlist'
   assert.equal(pathInside('C:\\work', 'C:\\work2\\demo', 'win32'), false);
 });
 
-test('existing junctions or symlinks at the handoff directory cannot escape the workspace', () => {
+test('existing junctions or symlinks at the handoff directory cannot escape the workspace', (t) => {
   const base = tempDir();
   const project = path.join(base, 'project');
   const outside = path.join(base, 'outside');
   mkdirSync(project, { recursive: true });
   mkdirSync(outside, { recursive: true });
-  symlinkSync(outside, path.join(project, '.codex-handoff'), process.platform === 'win32' ? 'junction' : 'dir');
-  const result = classifyWorkspace({ root: project, handoffDir: '.codex-handoff', dshHome: path.join(base, '.dsh') });
+  try {
+    symlinkSync(outside, path.join(project, '.codex-handoff'), process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    if (error.code !== 'EPERM') throw error;
+    t.skip('the filesystem denies creating test junctions or symlinks');
+    return;
+  }
+  const options = { root: project, handoffDir: '.codex-handoff', dshHome: path.join(base, '.dsh') };
+  const result = classifyWorkspace(options);
   assert.equal(result.ok, false);
   assert.equal(result.code, 'HANDOFF_PATH_UNSAFE');
   assert.equal('progressPath' in result, false);
+  assert.equal(classifyWorkspace({ ...options, checkHandoffPaths: false }).ok, true);
 });
 
-test('safe reminder gives exact files, isolates workspace, and never sends', () => {
+test('enhanced reminder gives exact supplemental file paths and a DART resume entry', () => {
   const base = tempDir();
   const project = path.join(base, 'work', 'demo');
   mkdirSync(project, { recursive: true });
   const ws = classifyWorkspace({ root: project, handoffDir: '.codex-handoff', dshHome: path.join(base, '.dsh') });
-  const text = buildReminder(detectQuotaFailure({ name: 'codex_ask' }, failure()), ws);
+  const text = buildReminder(detectQuotaFailure({ name: 'codex_ask' }, failure()), ws, { enhancedEvaluation: true });
   assert.match(text, /QUOTA EXHAUSTED/);
   assert.match(text, /Do not retry/);
   assert.match(text, /Workspace check: OK/);
   assert.ok(text.includes(ws.progressPath));
   assert.ok(text.includes(ws.continuePath));
   assert.ok(text.includes('2026-12-22T21:23:56.000Z'));
-  assert.match(text, /Do not call codex_ask\/codex_poll to deliver/);
-  assert.match(text, /do not claim it was already sent/);
-  assert.match(text, /automatic mode is enabled/);
-  assert.match(text, /separately authorized timer/);
-  assert.match(text, /Do not invent progress/);
-  assert.match(text, /CODEX_CWD_NOT_ALLOWED/);
-  assert.match(text, /explicit cwd/);
+  assert.match(text, /quota_handoff_resume/);
+  assert.match(text, /do not invoke Codex tools/);
+  assert.match(text, /supplemental notes/);
 });
 
 test('unsafe or missing workspace blocks file guidance instead of using process.cwd', () => {

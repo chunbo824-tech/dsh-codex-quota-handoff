@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { PANEL_DOCK_SPEC, PANEL_DOCK_VERSION, needsInstall, readInstalledVersion } from './lib/panel-dock.mjs';
 
 export const name = 'codex-advisor';
-export const inject = ['tools'];
+export const inject = ['tools', 'connection', 'connection.authentication'];
 const activeManagers = new WeakMap();
 
 /** Quota coordinator access to the embedded Advisor manager for this plugin context. */
@@ -30,7 +30,7 @@ export function managerForContext(ctx) {
   return activeManagers.get(ctx) ?? null;
 }
 
-export function apply(ctx, rawConfig = {}) {
+export function apply(ctx, rawConfig = {}, { readRecovery = null } = {}) {
   const config = resolveConfig(rawConfig ?? {});
   if (!config.enabled) return;
   const logger = makeLogger(ctx);
@@ -75,7 +75,7 @@ export function apply(ctx, rawConfig = {}) {
     return config.cwd || process.cwd();
   };
 
-  const manager = new AdvisorManager({ ctx, config, store, logger: log, spawn, cwdResolver });
+  const manager = new AdvisorManager({ ctx, config, store, logger: log, spawn, cwdResolver, readRecovery });
   activeManagers.set(ctx, manager);
   const updateService = new UpdateService(ctx, { currentVersion: PLUGIN_VERSION });
   // Registration health is surfaced through /ping so a DSH release that changes

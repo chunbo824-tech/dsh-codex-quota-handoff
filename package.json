@@ -1,7 +1,7 @@
 {
   "name": "dsh-codex-quota-handoff",
-  "version": "1.5.2",
-  "description": "All-in-one DSH plugin: saves a Codex quota failure for handoff, includes the Codex Advisor fork (tools, UI, quota card), and opts in to automatic continuation 5 h 01 min after the quota failure.",
+  "version": "1.6.1",
+  "description": "DSH Codex quota handoff with verified DART recovery context and optional enhanced evaluation.",
   "license": "MIT",
   "author": "chunbo824-tech",
   "homepage": "https://github.com/chunbo824-tech/dsh-codex-quota-handoff#readme",
@@ -38,6 +38,7 @@
     "locale",
     "icon.svg",
     "docs/HANDOFF-CONTRACT.md",
+    "docs/DART-RECOVERY.md",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

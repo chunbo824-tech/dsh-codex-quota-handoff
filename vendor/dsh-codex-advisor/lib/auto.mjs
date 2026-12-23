@@ -381,6 +381,7 @@ export class AutoResume {
   async fire(key) {
     const state = this.states.get(key);
     if (!state?.enabled || state.state !== 'waiting') return;
+    const failure = this.failures.get(key);
     this._clear(key);
     state.state = 'sending';
     state.lastAttemptAt = new Date(this.now()).toISOString();
@@ -389,17 +390,16 @@ export class AutoResume {
     try {
       await this.onDue(key, this.stateFor(key));
       const current = this.states.get(key);
-      if (current?.enabled) {
+      if (current?.enabled && current.state === 'sending' && this.failures.get(key) === failure) {
         current.state = 'sent';
         current.lastSentAt = new Date(this.now()).toISOString();
         current.lastError = null;
+        if (failure) failure.handled = true;
       }
-      const failure = this.failures.get(key);
-      if (failure) failure.handled = true;
       this.log('info', { event: 'auto-resume-sent', sessionKey: key });
     } catch (error) {
       const current = this.states.get(key);
-      if (current) {
+      if (current?.enabled && current.state === 'sending' && this.failures.get(key) === failure) {
         current.state = 'failed';
         current.lastError = { code: error?.code ?? 'AUTO_RESUME_FAILED', message: String(error?.message ?? error).slice(0, 500) };
       }

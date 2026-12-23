@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { apply } from '../index.js';
+import { fileURLToPath } from 'node:url';
+import { apply, inject } from '../index.js';
 import { processHookInput } from '../hook/codex-hook.mjs';
+import { readDartRecovery, resolveDartRecovery } from '../lib/dart-recovery.mjs';
+import { AdvisorManager } from '../vendor/dsh-codex-advisor/lib/manager.mjs';
+import { inject as advisorInject } from '../vendor/dsh-codex-advisor/index.js';
 
 const dirs = [];
 function tempDir() {
@@ -36,9 +41,17 @@ function setup({ root, ensure = async () => root, config = {}, sessionController
   };
   // These tests isolate the quota listener; the bundled Advisor is exercised by
   // its own fork suite and by the installed-profile verification.
-  const dispose = apply(ctx, { advisor: false, externalBridge: false, ...config });
+  const dispose = apply(ctx, { advisor: false, externalBridge: false, enhancedEvaluation: true, ...config });
   return { post, registered, calls, dispose, isDisposed: () => disposed, emitDispose: () => disposeCallbacks.forEach((fn) => fn()) };
 }
+
+test('quota and bundled Advisor declare the Connection services used by owner-admission routes', () => {
+  for (const services of [inject, advisorInject]) {
+    assert.ok(services.includes('tools'));
+    assert.ok(services.includes('connection'));
+    assert.ok(services.includes('connection.authentication'));
+  }
+});
 
 function context(root) {
   const dir = tempDir();
@@ -47,12 +60,119 @@ function context(root) {
   return { project: realpathSync.native(project), root: root ?? project };
 }
 function quotaResult(overrides = {}) {
+  const resetAt = new Date(Date.now() + 3600000).toISOString();
   return {
     isError: false,
-    value: { status: 'failed', code: 'CODEX_QUOTA_EXCEEDED', message: 'Codex quota is exhausted; it resets at 2026-12-22T21:23:56.000Z', thread_id: 'thread-1', turn_id: 'turn-1', quota: { resetAt: '2026-12-22T21:23:56.000Z' }, ...overrides },
+    value: { status: 'failed', code: 'CODEX_QUOTA_EXCEEDED', message: `Codex quota is exhausted; it resets at ${resetAt}`, thread_id: 'thread-1', turn_id: 'turn-1', quota: { resetAt }, ...overrides },
     content: [{ type: 'text', text: 'status: failed (CODEX_QUOTA_EXCEEDED)\n\nhint: wait' }],
   };
 }
+
+const dartPython = process.env.DART_TEST_PYTHON;
+
+function dartBinding(project) {
+  const database = path.join(project, 'state # recovery.sqlite');
+  const dartTests = fileURLToPath(new URL('../../dart-core/tests/', import.meta.url));
+  const fixture = [
+    'import sys',
+    'sys.path.insert(0, sys.argv[1])',
+    'from test_p4_resume import ARTIFACT, FakeVerifier, make_plan',
+    'from dart_core.runtime import LocalRuntime',
+    'with LocalRuntime(sys.argv[2], sys.argv[3], trusted_verifier=FakeVerifier()) as runtime:',
+    '    runtime.load_plan("load", make_plan())',
+    '    work = runtime.start_worker("work", "work")["attempt_id"]',
+    '    runtime.submit_candidate("candidate", work, [ARTIFACT])',
+    '    verifier = runtime.start_verifier("verifier", "work")["attempt_id"]',
+    '    runtime.complete("complete", verifier, {"verifier_ok": True})',
+    '    follow = runtime.start_worker("follow", "follow")["attempt_id"]',
+    '    effect = runtime.prepare_effect("prepare", follow, "publish-report", {})',
+    '    runtime.record_effect_receipt("receipt", effect["id"], "unknown", follow)',
+  ].join('\n');
+  execFileSync(dartPython, ['-I', '-B', '-c', fixture, dartTests, database, project]);
+  return { pythonExecutable: dartPython, workspaces: [{ workspace: project, database, projectId: 'p4-project', taskId: 'follow' }] };
+}
+
+async function observeQuota(host, exec) {
+  const result = quotaResult();
+  return host.post[0](exec, result, async () => ({ kind: 'accept', content: result.content }));
+}
+
+test('the quota handoff has a read-only default and fails closed without a DART binding', async () => {
+  const { project } = context();
+  const host = setup({ root: project, config: { enhancedEvaluation: undefined } });
+  const exec = execFor(project);
+  const decision = await observeQuota(host, exec);
+  assert.match(decision.content.at(-1).text, /quota_handoff_resume/);
+  assert.doesNotMatch(decision.content.at(-1).text, /PROGRESS\.md|quota_handoff_template/);
+  assert.equal(host.registered.has('quota_handoff_template'), false);
+  assert.equal(host.registered.has('quota_handoff_validate'), false);
+  const result = await host.registered.get('quota_handoff_resume').execute({}, exec);
+  assert.equal(result.primary_code, 'E_DART_UNBOUND');
+  host.dispose();
+});
+
+test('both handoff modes return the same SQLite context regardless of the supplemental documents', { skip: !dartPython }, async () => {
+  const { project } = context();
+  const exec = execFor(project);
+  const dartRecovery = dartBinding(project);
+  const ordinary = setup({ root: project, config: { enhancedEvaluation: false, dartRecovery } });
+  const enhanced = setup({ root: project, config: { enhancedEvaluation: true, dartRecovery } });
+  try {
+    await observeQuota(ordinary, exec);
+    await observeQuota(enhanced, exec);
+    const baseline = await ordinary.registered.get('quota_handoff_resume').execute({}, exec);
+    assert.equal(baseline.ok, true, JSON.stringify(baseline));
+    assert.match(baseline.package.context, /Exercise atomic checkpoints/);
+    assert.match(baseline.package.context, /task="work" status="completed"/);
+    assert.match(baseline.package.context, /verdict="passed"/);
+    assert.match(baseline.package.context, /outcome="unknown"/);
+    assert.match(baseline.package.context, /dispatch_allowed=false/);
+    assert.match(baseline.package.context, /SAFE NEXT STEPS/);
+    const { lastIncident } = await enhanced.registered.get('quota_handoff_status').execute({}, exec);
+    writeValidContract(project, lastIncident);
+    const docs = await enhanced.registered.get('quota_handoff_validate').execute({}, exec);
+    assert.equal(docs.ok, true, JSON.stringify(docs));
+    const withDocs = await enhanced.registered.get('quota_handoff_resume').execute({}, exec);
+    assert.deepEqual(withDocs.package, baseline.package);
+    rmSync(path.join(project, '.codex-handoff', 'CONTINUE.md'));
+    const withMissingDocs = await enhanced.registered.get('quota_handoff_resume').execute({}, exec);
+    assert.deepEqual(withMissingDocs.package, baseline.package);
+  } finally {
+    ordinary.dispose();
+    enhanced.dispose();
+  }
+});
+
+test('the authorized timer rereads SQLite at wake and sends only the mechanical handoff', { skip: !dartPython }, async () => {
+  const { project } = context();
+  const binding = dartBinding(project);
+  const dart = resolveDartRecovery(binding);
+  const database = binding.workspaces[0].database;
+  const unavailableDatabase = `${database}.offline`;
+  const queued = [];
+  const ctx = { get: (service) => service === 'sessionController' ? { prompt: async (request) => queued.push(request) } : undefined };
+  const manager = new AdvisorManager({ ctx, config: {}, store: {}, readRecovery: (root) => readDartRecovery(dart, root) });
+  manager.autoWorkspaceForSession = () => project;
+  try {
+    for (const key of ['usable', 'missing-at-wake']) {
+      manager.setAutoMode(key, true);
+      manager.auto.noteFailure(key, { workspace: project, failedAt: new Date().toISOString(), resetAt: new Date(Date.now() + 60000).toISOString() });
+    }
+    await manager.checkAutoHandoffs();
+    assert.equal(manager.autoStateFor('usable').state, 'waiting');
+    assert.equal(manager.autoStateFor('missing-at-wake').state, 'waiting');
+    await manager.auto.fire('usable');
+    assert.equal(queued.length, 1);
+    assert.match(queued[0].content[0].text, /<RESUME version="1">/);
+    assert.doesNotMatch(queued[0].content[0].text, /codex_ask|CONTINUE\.md/);
+    renameSync(database, unavailableDatabase);
+    await manager.auto.fire('missing-at-wake');
+    assert.equal(manager.autoStateFor('missing-at-wake').state, 'failed');
+    assert.equal(queued.length, 1);
+  } finally {
+    await manager.dispose();
+  }
+});
 function execFor(project) {
   return { name: 'codex_ask', agent: { id: 'session-1' }, arguments: { workspace: project }, signal: new AbortController().signal };
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.1 — 2026-12-24
+
+- **Advisor auto-mode route fix for DSH 0.3.0-rc.5.** Declare `connection` and `connection.authentication` in both the quota plugin and bundled Advisor `inject` lists. The host resolves `Connection.admit` authentication through the caller-bound service proxy; without those dependencies the Advisor routes threw `cannot get property "connection.authentication" without inject` and returned 401.
+- Verified on an isolated packaged Desktop Host 0.3.0-rc.5 without a profile inject overlay: the owner-authenticated `/auto` route returned 200 (`enabled: true`, `state: "armed"`), snapshots were scoped to the target session, the sibling stayed off, and disable restored `off`. Quota + Advisor tests: 49/49.
+
+## 1.6.0
+
+- Read the verified DART recovery package for both quota incident paths. The timer refreshes it before notifying the authorized DSH session. Task execution remains with DART.
+- Enable the previous full-document workflow with `enhancedEvaluation: true`. The old document contract governs supplemental documents.
+
 ## 1.5.2 — 2026-12-23
 
 - Add a metadata-only `hook-diagnostics.ndjson` at the Codex hook boundary: event name, status, presence/length of an error, whether the quota keyword matched, filter reason, and spool write error code. It never records source ids, cwd, prompt, transcript, provider error text, or any raw payload. This distinguishes "hook not invoked" from "invoked but filtered" at the next natural quota failure without synthetic delivery.

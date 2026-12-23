@@ -5,5 +5,6 @@
         enabled: true
         handoffDir: .codex-handoff
         workspaceRoots: []
+        enhancedEvaluation: false
         advisor:
           enabled: true
