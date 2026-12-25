@@ -69,10 +69,10 @@ function quotaResult(overrides = {}) {
 }
 
 const dartPython = process.env.DART_TEST_PYTHON;
+const dartTests = process.env.DART_TEST_TESTS ?? fileURLToPath(new URL('../../dart-core/tests/', import.meta.url));
 
 function dartBinding(project) {
   const database = path.join(project, 'state # recovery.sqlite');
-  const dartTests = fileURLToPath(new URL('../../dart-core/tests/', import.meta.url));
   const fixture = [
     'import sys',
     'sys.path.insert(0, sys.argv[1])',
