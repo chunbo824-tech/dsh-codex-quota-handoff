@@ -5,6 +5,7 @@
  * session, plus a durable binding so a DSH restart resumes the same thread.
  */
 import { createRequire } from 'node:module';
+import { dartMode } from './dart-mode.mjs';
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { delimiter, dirname, isAbsolute, join, posix as pathPosix, relative, resolve as resolvePath, sep, win32 as pathWin32 } from 'node:path';
@@ -461,6 +462,7 @@ export class AdvisorManager {
     this.lastError = null;
     this.idleTimer = null;
     this.disposed = false;
+    this.dartMode = dartMode();
     this.auto = new AutoResume({
       onDue: (key) => this.autoContinue(key),
       log: (level, data) => this.log(level, data),
@@ -827,6 +829,7 @@ export class AdvisorManager {
   // auto-resume is armed; closing DSH drops the timer and restores manual mode.
 
   autoStateFor(key) {
+    if (this.dartMode) return this.dartMode.snapshot(key, this.autoWorkspaceForSession(key));
     return this.auto.stateFor(key);
   }
 
@@ -847,6 +850,7 @@ export class AdvisorManager {
   }
 
   setAutoMode(key, enabled) {
+    if (this.dartMode) return this.dartMode.set(key, this.autoWorkspaceForSession(key), enabled);
     const value = this.auto.setEnabled(key, enabled, { workspace: this.autoWorkspaceForSession(key) });
     this.log('info', { event: 'auto-mode', sessionKey: key, enabled, state: value.state });
     return value;
@@ -854,6 +858,7 @@ export class AdvisorManager {
 
   /** A Codex-hook event may feed file-gated auto states authorized for its workspace. */
   noteExternalQuotaFailure({ workspace, failedAt, resetAt = null, threadId = null, incidentId = null }) {
+    if (this.dartMode) return [];
     const keys = this.auto.keysForWorkspace(workspace);
     const affected = [];
     for (const key of keys) {
@@ -867,6 +872,7 @@ export class AdvisorManager {
   }
 
   recordAutoQuotaFailure(key, { failedAt = null, resetAt = null, threadId = null, workspace = null } = {}) {
+    if (this.dartMode) return;
     try {
       const record = this.store.get(key);
       const recent = record?.lastFailure?.code === 'CODEX_QUOTA_EXCEEDED' ? record.lastFailure : null;
@@ -1726,6 +1732,7 @@ export class AdvisorManager {
       this.autoHandoffTimer = null;
     }
     this.auto?.dispose();
+    this.dartMode?.close();
     for (const { session } of this.active.values()) {
       try { await session.interrupt(); } catch { /* ignore */ }
     }

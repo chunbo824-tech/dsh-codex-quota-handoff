@@ -162,6 +162,10 @@ test('the authorized timer rereads SQLite at wake and sends only the mechanical 
     assert.equal(manager.autoStateFor('usable').state, 'waiting');
     assert.equal(manager.autoStateFor('missing-at-wake').state, 'waiting');
     await manager.auto.fire('usable');
+    assert.equal(queued.length, 0);
+    const due = Date.now() + 121000;
+    manager.auto.now = () => due;
+    await manager.auto.fire('usable');
     assert.equal(queued.length, 1);
     assert.match(queued[0].content[0].text, /<RESUME version="1">/);
     assert.doesNotMatch(queued[0].content[0].text, /codex_ask|CONTINUE\.md/);

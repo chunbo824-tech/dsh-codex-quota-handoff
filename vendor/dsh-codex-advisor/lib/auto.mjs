@@ -202,7 +202,7 @@ export class AutoResume {
   _clear(key) {
     const timer = this.timers.get(key);
     if (timer !== undefined) {
-      try { this.clearTimerImpl(timer); } catch { /* ignore */ }
+      try { this.clearTimerImpl(timer.timer); } catch { /* ignore */ }
       this.timers.delete(key);
     }
   }
@@ -225,11 +225,20 @@ export class AutoResume {
       lastError: null,
     });
     this.states.set(key, state);
-    const timer = this.setTimerImpl(() => this.fire(key), delay);
-    if (timer && typeof timer.unref === 'function') timer.unref();
-    this.timers.set(key, timer);
+    this._schedule(key, dueMs);
     this.log('info', { event: 'auto-resume-armed', sessionKey: key, dueAt: due, delayMs: delay });
     return this.stateFor(key);
+  }
+
+  _schedule(key, dueMs) {
+    this._clear(key);
+    const delay = Math.min(2147483647, Math.max(0, dueMs - this.now()));
+    const token = {};
+    const timer = this.setTimerImpl(() => {
+      if (this.timers.get(key)?.token === token) return this.fire(key);
+    }, delay);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+    this.timers.set(key, { token, timer });
   }
 
   _awaitHandoff(key, failure) {
@@ -382,6 +391,12 @@ export class AutoResume {
     const state = this.states.get(key);
     if (!state?.enabled || state.state !== 'waiting') return;
     const failure = this.failures.get(key);
+    const dueMs = Date.parse(state.dueAt);
+    if (!failure || failure.handled || !Number.isFinite(dueMs)) return;
+    if (this.now() < dueMs) {
+      this._schedule(key, dueMs);
+      return this.stateFor(key);
+    }
     this._clear(key);
     state.state = 'sending';
     state.lastAttemptAt = new Date(this.now()).toISOString();
