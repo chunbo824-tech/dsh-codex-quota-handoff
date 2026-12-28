@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.2 — 2026-12-28
+
+- Add DSH 0.4.0-rc.1 to the existing host range. DART Core stays at 0.2.0. Live quota recovery remains unverified.
+
 ## 1.6.1 — 2026-12-24
 
 - **Advisor auto-mode route fix for DSH 0.3.0-rc.5.** Declare `connection` and `connection.authentication` in both the quota plugin and bundled Advisor `inject` lists. The host resolves `Connection.admit` authentication through the caller-bound service proxy; without those dependencies the Advisor routes threw `cannot get property "connection.authentication" without inject` and returned 401.

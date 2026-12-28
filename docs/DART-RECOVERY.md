@@ -1,6 +1,6 @@
 # DART 恢复交接
 
-quota 1.6.1 用 DART 0.2.0 从已提交的 SQLite 事件账本生成新窗口背景。DSH 内部额度失败和 Codex Hook 回传的额度失败都进入 `quota_handoff_resume`。插件在可信配置里按工作区绑定一个 DART 项目及可选任务。
+quota 1.6.2 支持 DSH 0.4.0-rc.1，使用 DART Core 0.2.0 从已提交的 SQLite 事件账本生成新窗口背景。DSH 内部额度失败和 Codex Hook 回传的额度失败都进入 `quota_handoff_resume`。插件在可信配置里按工作区绑定一个 DART 项目及可选任务。
 
 ## 配置
 

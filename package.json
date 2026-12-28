@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-quota-handoff",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "DSH Codex quota handoff with verified DART recovery context and optional enhanced evaluation.",
   "license": "MIT",
   "author": "chunbo824-tech",
@@ -58,7 +58,7 @@
   ],
   "engines": {
     "node": ">=22",
-    "dsh": "^0.3.0-rc.4"
+    "dsh": "^0.3.0-rc.4 || 0.4.0-rc.1"
   },
   "dsh": {
     "bundle": {
